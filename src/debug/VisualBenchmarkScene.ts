@@ -185,7 +185,7 @@ export function collectBenchmarkMetrics(
   let terrainTriangles = 0;
 
   sceneManager.scene.traverse((obj) => {
-    if (obj instanceof THREE.PointLight) {
+    if (obj instanceof THREE.PointLight && obj.visible && obj.intensity > 0) {
       pointLightsInScene++;
     }
     if (obj instanceof THREE.Mesh && obj.parent && obj.material && !Array.isArray(obj.material)) {

@@ -3,6 +3,7 @@ import { ProgressionEngine, ProgressionStatus } from '../core/progression/Progre
 import { SculptToolId } from '../core/tools/TerrainSculptor';
 import { TIME_PRESETS } from '../render/lighting/TimeOfDayPresets';
 import { PREFAB_CATALOG, PrefabMetadata } from '../render/prefabs/PrefabCatalog';
+import { GraphicsQuality } from '../render/SceneManager';
 import { DEFAULT_SLOTS } from '../storage/IslandSaveStore';
 import { GameIconName, renderGameIcon } from './GameIcons';
 
@@ -18,6 +19,7 @@ export interface HudCallbacks {
   onRedo: () => void;
   onToggleMute: () => boolean;
   onTimeOfDayChange: (t: number) => void;
+  onSelectGraphicsQuality: (quality: GraphicsQuality) => void;
   onSelectSaveSlot: (slotId: string) => void;
   onResetCurrentSlot: () => void;
   onExportIsland: () => void;
@@ -63,6 +65,7 @@ export class HudController {
   private activePrefabId: string | null = null;
   private activeRadius = 6;
   private activeSlotId = DEFAULT_SLOTS[0].slotId;
+  private graphicsQuality: GraphicsQuality = 'high';
   private rotationQuarter = 0;
   private milestonePopoverOpen = false;
   private saveModalOpen = false;
@@ -150,12 +153,24 @@ export class HudController {
       <div class="modal-backdrop hidden" id="save-modal">
         <div class="modal-card">
           <div class="modal-header">
-            <h3>Your Pocket Islands</h3>
+            <h3>Islands &amp; Settings</h3>
             <button class="close-btn" id="btn-close-modal" aria-label="Close">
               ${renderGameIcon('cancel', 'gi-icon gi-sm')}
             </button>
           </div>
-          <p class="modal-sub">Saved automatically offline to your device.</p>
+
+          <div class="quality-section">
+            <div class="quality-label-row">
+              <span class="quality-heading">${renderGameIcon('sun', 'gi-icon gi-xs')} <span>Graphics &amp; Lighting</span></span>
+              <span class="quality-sub" id="quality-desc">3D PointLights &amp; crisp dynamic shadows</span>
+            </div>
+            <div class="quality-toggle" role="group" aria-label="Graphics quality">
+              <button class="quality-btn ${this.graphicsQuality === 'high' ? 'active' : ''}" data-quality="high">High Quality</button>
+              <button class="quality-btn ${this.graphicsQuality === 'performance' ? 'active' : ''}" data-quality="performance">Performance</button>
+            </div>
+          </div>
+
+          <p class="modal-sub">Your islands save automatically offline to your device.</p>
           <div class="slot-list" id="slot-list"></div>
           <div class="modal-actions">
             <button class="secondary-btn" id="btn-fresh-seed">
@@ -279,6 +294,14 @@ export class HudController {
       this.callbacks.onExportIsland();
     });
 
+    this.root.querySelectorAll<HTMLButtonElement>('.quality-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const q = (btn.dataset.quality as GraphicsQuality) || 'high';
+        this.setGraphicsQualityVisual(q);
+        this.callbacks.onSelectGraphicsQuality(q);
+      });
+    });
+
     const importInput = this.root.querySelector('#input-import-json') as HTMLInputElement;
     importInput.addEventListener('change', () => {
       const file = importInput.files?.[0];
@@ -343,6 +366,20 @@ export class HudController {
     this.activeSlotId = slotId;
     this.timeSlider.value = String(timeOfDay);
     this.updateActiveTimeChip(timeOfDay);
+  }
+
+  public setGraphicsQualityVisual(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    this.root.querySelectorAll<HTMLButtonElement>('.quality-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.quality === quality);
+    });
+    const descEl = this.root.querySelector('#quality-desc');
+    if (descEl) {
+      descEl.textContent =
+        quality === 'high'
+          ? '3D PointLights & crisp dynamic shadows'
+          : 'Baked Dusk lighting & battery saver for large islands';
+    }
   }
 
   public syncRotationAngle(quarterTurns: number): void {

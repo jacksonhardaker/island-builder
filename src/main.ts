@@ -10,9 +10,29 @@ import {
   collectBenchmarkMetrics,
 } from './debug/VisualBenchmarkScene';
 import { GestureController } from './input/GestureController';
-import { SceneManager } from './render/SceneManager';
+import { GraphicsQuality, SceneManager } from './render/SceneManager';
 import { DEFAULT_SLOTS, IslandSaveStore, SavedIslandRecord } from './storage/IslandSaveStore';
 import { HudController } from './ui/HudController';
+
+const QUALITY_STORAGE_KEY = 'pocket_atoll_graphics_quality_v1';
+
+function loadSavedQuality(): GraphicsQuality {
+  try {
+    const q = localStorage.getItem(QUALITY_STORAGE_KEY);
+    if (q === 'performance' || q === 'high') return q;
+  } catch {
+    // ignore
+  }
+  return 'high';
+}
+
+function saveQuality(quality: GraphicsQuality): void {
+  try {
+    localStorage.setItem(QUALITY_STORAGE_KEY, quality);
+  } catch {
+    // ignore
+  }
+}
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('island-canvas') as HTMLCanvasElement;
@@ -35,7 +55,8 @@ async function bootstrap(): Promise<void> {
 
   const history = new CommandHistory(40);
   const audio = new CozyAudioEngine();
-  const sceneManager = new SceneManager(canvas);
+  const initialQuality = loadSavedQuality();
+  const sceneManager = new SceneManager(canvas, initialQuality);
   if (existingRecord?.timeOfDay !== undefined) {
     sceneManager.setTimeOfDay(existingRecord.timeOfDay);
   }
@@ -128,6 +149,10 @@ async function bootstrap(): Promise<void> {
       sceneManager.setTimeOfDay(t);
       evaluateAndScheduleSave(false);
     },
+    onSelectGraphicsQuality: (quality) => {
+      saveQuality(quality);
+      sceneManager.setGraphicsQuality(quality, world);
+    },
     onSelectSaveSlot: async (slotId) => {
       await persistNow();
       activeSlotId = slotId;
@@ -183,11 +208,17 @@ async function bootstrap(): Promise<void> {
   });
 
   hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay());
+  hud.setGraphicsQualityVisual(initialQuality);
   evaluateAndScheduleSave(false);
 
-  // Optional deterministic visual & performance benchmark hook (?bench=heavy_dusk&freeze=1)
+  // Optional deterministic visual & performance benchmark hook (?bench=heavy_dusk&freeze=1&quality=high)
   const params = new URLSearchParams(window.location.search);
   const benchPreset = params.get('bench') as BenchmarkPresetId | null;
+  const qualityParam = params.get('quality') as GraphicsQuality | null;
+  if (qualityParam === 'high' || qualityParam === 'performance') {
+    sceneManager.setGraphicsQuality(qualityParam, world);
+    hud.setGraphicsQualityVisual(qualityParam);
+  }
   const freezeTime = params.get('freeze') === '1';
   let benchSyncMs = 0;
   let benchLogged = false;

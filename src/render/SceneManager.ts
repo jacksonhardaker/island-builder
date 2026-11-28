@@ -21,6 +21,8 @@ import { buildChunkTerrainGeometry } from './terrain/ChunkVoxelMesher';
 import { createPixelAtlasTexture } from './textures/PixelAtlasGenerator';
 import { SmoothWaterSystem } from './water/SmoothWaterSystem';
 
+export type GraphicsQuality = 'high' | 'performance';
+
 interface SmokePuff {
   mesh: THREE.Mesh;
   origin: THREE.Vector3;
@@ -33,10 +35,25 @@ interface RotorInstanceState {
   phase: number;
 }
 
-const LANTERN_TEX_SIZE = 256; // Covers [-32..+32] world units at 0.25u resolution
+interface LightEmitterSpec {
+  x: number;
+  y: number;
+  z: number;
+  hex: string;
+  r: number;
+  g: number;
+  b: number;
+  maxInt: number;
+  cutoff: number;
+  priorityBoost: number;
+}
+
+const LANTERN_TEX_SIZE = 256;
 const HALF_LANTERN_CELLS = LANTERN_TEX_SIZE / 2;
 const LANTERN_HDR_RANGE = 4.5;
-const MAX_PIXEL_BUDGET = 4_150_000; // Caps >4.15M pixel iPad Pro 2732x2048 render targets while preserving 2560x1600!
+const POINT_LIGHT_POOL_SIZE = 24;
+const HIGH_PIXEL_BUDGET = 4_500_000;
+const PERF_PIXEL_BUDGET = 1_950_000; // ~1.25-1.4 DPR on large iPad Retina for silky 60fps
 
 export class SceneManager {
   public readonly renderer: THREE.WebGLRenderer;
@@ -45,7 +62,15 @@ export class SceneManager {
   private readonly composer: TiltShiftComposer;
   private readonly atlasTexture: THREE.DataTexture;
 
-  // Baked O(1) 3D Lantern Lightmap (replaces N expensive per-pixel PBR PointLights!)
+  private graphicsQuality: GraphicsQuality = 'high';
+
+  // Fixed pool of real 3D PointLights for High Quality mode (constant count avoids shader recompilation!)
+  private readonly pointLightPool: THREE.PointLight[] = [];
+  private lightEmitters: LightEmitterSpec[] = [];
+  private lastLightSortTarget = new THREE.Vector3(999, 999, 999);
+  private cachedWorldRef: ChunkedWorld | null = null;
+
+  // Baked O(1) Lantern Lightmap (used for all lights in Performance mode, and distant >24 overflow in High mode!)
   private readonly lanternTexData = new Uint8Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE * 4);
   private readonly lanternFloatAccum = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE * 3);
   private readonly lanternHeightCache = new Uint8Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
@@ -88,11 +113,6 @@ export class SceneManager {
   private chimneyOrigins: THREE.Vector3[] = [];
   private lastFrameTime = 0;
 
-  // Adaptive DPR tracking for smooth 60fps tablet camera orbiting
-  private rollingFrameDeltaMs = 16.6;
-  private adaptiveDprScale = 1.0;
-  private slowFrameStreak = 0;
-
   private timeOfDay = 0.33;
   private currentLighting: LightingState;
   private lastSyncedWorldVersion = -1;
@@ -102,7 +122,9 @@ export class SceneManager {
   public cameraPolar = THREE.MathUtils.degToRad(50);
   public cameraAzimuth = THREE.MathUtils.degToRad(38);
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, initialQuality: GraphicsQuality = 'high') {
+    this.graphicsQuality = initialQuality;
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: false,
@@ -115,9 +137,6 @@ export class SceneManager {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    // On-demand shadow updates: moving the camera no longer re-renders shadows every frame!
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
 
     this.scene = new THREE.Scene();
 
@@ -199,22 +218,23 @@ export class SceneManager {
     this.hemiLight = new THREE.HemisphereLight('#9be0ff', '#8c7d65', 1.15);
     this.scene.add(this.hemiLight);
 
-    // Anchor shadow frustum cleanly over the island center so camera pan/orbit never triggers shadow re-renders!
     this.sunLight = new THREE.DirectionalLight('#fff6e3', 2.75);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1536, 1536);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 120;
-    const shadowBound = 33;
-    this.sunLight.shadow.camera.left = -shadowBound;
-    this.sunLight.shadow.camera.right = shadowBound;
-    this.sunLight.shadow.camera.top = shadowBound;
-    this.sunLight.shadow.camera.bottom = -shadowBound;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.camera.far = 115;
+    this.sunLight.shadow.bias = -0.0006;
     this.sunLight.shadow.normalBias = 0.018;
-    this.sunLight.target.position.set(0, 1.8, 0);
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    // Pre-allocate pooled 3D PointLights (hidden at Midday and in Performance mode!)
+    for (let i = 0; i < POINT_LIGHT_POOL_SIZE; i++) {
+      const pl = new THREE.PointLight('#ffaa4c', 0, 0.01, 1.5);
+      pl.visible = false;
+      this.scene.add(pl);
+      this.pointLightPool.push(pl);
+    }
 
     const ringGeo = new THREE.RingGeometry(0.92, 1.0, 36);
     ringGeo.rotateX(-Math.PI / 2);
@@ -234,22 +254,52 @@ export class SceneManager {
     this.initAmbientLife();
 
     this.currentLighting = evaluateLightingAtTime(this.timeOfDay);
+    this.configureShadowFrustumForQuality();
     this.applyLightingState(this.currentLighting);
     this.updateCameraTransform();
   }
 
-  private computeOptimalDpr(cssWidth: number, cssHeight: number): number {
-    const rawDpr = Math.min(window.devicePixelRatio || 1, 2);
-    const area = Math.max(1, cssWidth * cssHeight);
-    const budgetCapDpr = Math.sqrt(MAX_PIXEL_BUDGET / area);
-    return Math.max(1.0, Math.min(rawDpr, budgetCapDpr) * this.adaptiveDprScale);
+  public getGraphicsQuality(): GraphicsQuality {
+    return this.graphicsQuality;
   }
 
-  /**
-   * Creates a crisp pixel-art MeshStandardMaterial enhanced with:
-   * 1. O(1) single-lookup 3D Sunset/Dusk lantern irradiance lightmap (replaces 45+ dynamic PointLights!)
-   * 2. Optional zero-CPU GPU vertex animation for instanced swaying trees, bobbing lily pads, & rocking rowboats!
-   */
+  public setGraphicsQuality(quality: GraphicsQuality, world?: ChunkedWorld): void {
+    this.graphicsQuality = quality;
+    if (world) this.cachedWorldRef = world;
+    this.configureShadowFrustumForQuality();
+    this.handleResize();
+    this.updateCameraTransform();
+    this.refreshLightsForQualityAndView(true);
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private configureShadowFrustumForQuality(): void {
+    const isHigh = this.graphicsQuality === 'high';
+    // High mode: tight camera-following dynamic shadow frustum (crispest voxel edges & swaying tree shadows!)
+    // Performance mode: static island-wide shadow frustum (0 shadow draw calls during camera orbit!)
+    this.renderer.shadowMap.autoUpdate = isHigh;
+    const shadowBound = isHigh ? 26 : 33;
+    this.sunLight.shadow.mapSize.set(isHigh ? 2048 : 1536, isHigh ? 2048 : 1536);
+    if (this.sunLight.shadow.map) {
+      this.sunLight.shadow.map.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.sunLight.shadow.camera.left = -shadowBound;
+    this.sunLight.shadow.camera.right = shadowBound;
+    this.sunLight.shadow.camera.top = shadowBound;
+    this.sunLight.shadow.camera.bottom = -shadowBound;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private computeOptimalDpr(cssWidth: number, cssHeight: number): number {
+    const rawDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const budget = this.graphicsQuality === 'high' ? HIGH_PIXEL_BUDGET : PERF_PIXEL_BUDGET;
+    const area = Math.max(1, cssWidth * cssHeight);
+    const budgetCapDpr = Math.sqrt(budget / area);
+    return Math.max(1.0, Math.min(rawDpr, budgetCapDpr));
+  }
+
   private createLitVoxelMaterial(
     roughness: number,
     metalness: number,
@@ -366,7 +416,6 @@ export class SceneManager {
             vec3 bakedIrr = lSample.rgb * ${LANTERN_HDR_RANGE.toFixed(1)} * uLanternStrength;
             float groundY = lSample.a * 12.0;
             float hAboveGround = max(0.0, vLanternWorldPos.y - groundY);
-            // Attenuate upward-facing roofs & high treetops above lantern height so Dusk keeps rich twilight contrast!
             float verticalFalloff = exp(-max(0.0, hAboveGround - 0.48) * 2.1);
             float roofMask = 1.0 - smoothstep(0.62, 0.92, hAboveGround) * max(0.0, vLanternWorldNormal.y) * 0.88;
             float sideBoost = mix(1.28, 0.92, abs(vLanternWorldNormal.y));
@@ -416,6 +465,7 @@ export class SceneManager {
     this.timeOfDay = Math.max(0, Math.min(1, tNormalized));
     this.currentLighting = evaluateLightingAtTime(this.timeOfDay);
     this.applyLightingState(this.currentLighting);
+    this.refreshLightsForQualityAndView(false);
     this.renderer.shadowMap.needsUpdate = true;
   }
 
@@ -426,9 +476,7 @@ export class SceneManager {
   private applyLightingState(l: LightingState): void {
     this.sunLight.color.copy(l.sunColor);
     this.sunLight.intensity = l.sunIntensity;
-    this.sunLight.position.set(0, 1.8, 0).addScaledVector(l.sunDirection, 48);
-    this.sunLight.target.position.set(0, 1.8, 0);
-    this.sunLight.target.updateMatrixWorld();
+    this.updateSunShadowPosition();
 
     this.hemiLight.color.copy(l.hemiSkyColor);
     this.hemiLight.groundColor.copy(l.hemiGroundColor);
@@ -436,8 +484,18 @@ export class SceneManager {
 
     this.skyDomeMaterial.uniforms.uZenith.value.copy(l.skyZenithColor);
     this.skyDomeMaterial.uniforms.uHorizon.value.copy(l.skyHorizonColor);
+  }
 
-    this.sharedShaderUniforms.uLanternStrength.value = l.lanternGlowStrength;
+  private updateSunShadowPosition(): void {
+    if (!this.currentLighting) return;
+    if (this.graphicsQuality === 'high') {
+      this.sunLight.position.copy(this.cameraTarget).addScaledVector(this.currentLighting.sunDirection, 46);
+      this.sunLight.target.position.copy(this.cameraTarget);
+    } else {
+      this.sunLight.position.set(0, 1.8, 0).addScaledVector(this.currentLighting.sunDirection, 48);
+      this.sunLight.target.position.set(0, 1.8, 0);
+    }
+    this.sunLight.target.updateMatrixWorld();
   }
 
   public updateCameraTransform(): void {
@@ -461,6 +519,18 @@ export class SceneManager {
 
     const zoomFactor = 1.0 - THREE.MathUtils.clamp((this.cameraDistance - 10) / 48, 0, 1) * 0.35;
     this.composer.setTiltShiftParams(0.49, 0.94 * zoomFactor);
+
+    if (this.graphicsQuality === 'high') {
+      this.updateSunShadowPosition();
+      // If the island has >24 lights and the user pans >7 units, smoothly re-center the 24 real 3D PointLights!
+      if (
+        this.lightEmitters.length > POINT_LIGHT_POOL_SIZE &&
+        this.currentLighting?.lanternGlowStrength > 0.005 &&
+        this.cameraTarget.distanceToSquared(this.lastLightSortTarget) > 49
+      ) {
+        this.refreshLightsForQualityAndView(true);
+      }
+    }
   }
 
   public setBrushCursor(wx: number | null, wz: number | null, world: ChunkedWorld, radiusCells: number): void {
@@ -536,6 +606,7 @@ export class SceneManager {
   }
 
   public syncWorld(world: ChunkedWorld): void {
+    this.cachedWorldRef = world;
     if (world.versionCounter === this.lastSyncedWorldVersion && this.chunkMeshes.size > 0) {
       return;
     }
@@ -563,17 +634,14 @@ export class SceneManager {
       }
     }
 
-    this.rebuildInstancedPropsAndLanternMap(world);
+    this.rebuildInstancedProps(world);
+    this.refreshLightsForQualityAndView(true);
     this.waterSystem.syncFromWorld(world);
     this.renderer.shadowMap.needsUpdate = true;
     this.lastSyncedWorldVersion = world.versionCounter;
   }
 
-  /**
-   * Batches ALL island decorations into GPU-animated THREE.InstancedMesh groups (~15 draw calls total!)
-   * AND bakes the 256x256 3D Sunset/Dusk lantern irradiance texture in < 0.5ms on CPU!
-   */
-  private rebuildInstancedPropsAndLanternMap(world: ChunkedWorld): void {
+  private rebuildInstancedProps(world: ChunkedWorld): void {
     for (const batch of this.instancedBatches) {
       this.propGroup.remove(batch);
       batch.dispose();
@@ -582,19 +650,9 @@ export class SceneManager {
     this.rotorBatch = null;
     this.rotorStates = [];
     this.chimneyOrigins = [];
+    this.lightEmitters = [];
 
     const byPrefab = new Map<string, PlacedEntity[]>();
-    const lightEmitters: Array<{
-      x: number;
-      y: number;
-      z: number;
-      r: number;
-      g: number;
-      b: number;
-      maxInt: number;
-      cutoff: number;
-    }> = [];
-
     const colorScratch = new THREE.Color();
 
     for (const ent of world.getAllEntities()) {
@@ -672,39 +730,45 @@ export class SceneManager {
           );
           this.chimneyOrigins.push(new THREE.Vector3(worldX, baseY, worldZ).add(chimneyOffset));
           colorScratch.set('#ffaa4c');
-          lightEmitters.push({
+          this.lightEmitters.push({
             x: worldX,
             y: baseY + 0.82,
             z: worldZ,
+            hex: '#ffaa4c',
             r: colorScratch.r,
             g: colorScratch.g,
             b: colorScratch.b,
             maxInt: 3.4,
             cutoff: 7.5,
+            priorityBoost: 2,
           });
         } else if (prefabId === 'lantern') {
           colorScratch.set('#ffbe5c');
-          lightEmitters.push({
+          this.lightEmitters.push({
             x: worldX,
             y: baseY + 0.55,
             z: worldZ,
+            hex: '#ffbe5c',
             r: colorScratch.r,
             g: colorScratch.g,
             b: colorScratch.b,
             maxInt: 2.4,
             cutoff: 5.5,
+            priorityBoost: 0,
           });
         } else if (prefabId === 'lighthouse') {
           colorScratch.set('#ffe28a');
-          lightEmitters.push({
+          this.lightEmitters.push({
             x: worldX,
             y: baseY + 1.98,
             z: worldZ,
+            hex: '#ffe28a',
             r: colorScratch.r,
             g: colorScratch.g,
             b: colorScratch.b,
             maxInt: 5.5,
             cutoff: 13.0,
+            priorityBoost: 8,
           });
         }
       }
@@ -715,7 +779,6 @@ export class SceneManager {
       this.instancedBatches.push(instMesh);
     }
 
-    // Single InstancedMesh for all Windmill Rotor Sails!
     if (this.rotorStates.length > 0) {
       const rotorGeo = this.propCatalog.getGeometry('windmill_rotor');
       if (rotorGeo) {
@@ -731,23 +794,75 @@ export class SceneManager {
         this.rotorBatch = rBatch;
       }
     }
-
-    this.bakeLanternLightmap(world, lightEmitters);
   }
 
-  private bakeLanternLightmap(
-    world: ChunkedWorld,
-    emitters: Array<{
-      x: number;
-      y: number;
-      z: number;
-      r: number;
-      g: number;
-      b: number;
-      maxInt: number;
-      cutoff: number;
-    }>
-  ): void {
+  /**
+   * Coordinates High Quality (real 3D PointLights + distant overflow lightmap, auto-disabled at Midday!)
+   * vs Performance Mode (0 PointLights, 100% O(1) baked lightmap).
+   */
+  private refreshLightsForQualityAndView(forceRebake: boolean): void {
+    const glow = this.currentLighting?.lanternGlowStrength ?? 0;
+
+    // Daytime optimization (both modes!): 0 visible PointLights and 0 lightmap lookups when glow is off!
+    if (glow <= 0.005 || this.lightEmitters.length === 0) {
+      for (const pl of this.pointLightPool) {
+        pl.visible = false;
+      }
+      this.sharedShaderUniforms.uLanternStrength.value = 0;
+      return;
+    }
+
+    if (this.graphicsQuality === 'performance') {
+      for (const pl of this.pointLightPool) {
+        pl.visible = false;
+      }
+      if (forceRebake && this.cachedWorldRef) {
+        this.bakeLanternLightmap(this.cachedWorldRef, this.lightEmitters);
+      }
+      this.sharedShaderUniforms.uLanternStrength.value = glow;
+      return;
+    }
+
+    // HIGH QUALITY MODE: Assign up to 24 real 3D PointLights closest to cameraTarget!
+    this.lastLightSortTarget.copy(this.cameraTarget);
+    const tx = this.cameraTarget.x;
+    const tz = this.cameraTarget.z;
+
+    const sorted = [...this.lightEmitters].sort((a, b) => {
+      const da = Math.hypot(a.x - tx, a.z - tz) - a.priorityBoost;
+      const db = Math.hypot(b.x - tx, b.z - tz) - b.priorityBoost;
+      return da - db;
+    });
+
+    const activeCount = Math.min(POINT_LIGHT_POOL_SIZE, sorted.length);
+    for (let i = 0; i < POINT_LIGHT_POOL_SIZE; i++) {
+      const pl = this.pointLightPool[i];
+      pl.visible = true; // Keep fixed pool size visible during Dusk so WebGL never recompiles shaders!
+      if (i < activeCount) {
+        const em = sorted[i];
+        pl.color.set(em.hex);
+        pl.intensity = glow * em.maxInt;
+        pl.distance = em.cutoff;
+        pl.position.set(em.x, em.y, em.z);
+      } else {
+        pl.intensity = 0;
+        pl.distance = 0.01;
+        pl.position.set(0, -100, 0);
+      }
+    }
+
+    // If >24 emitters exist on a huge island, bake ONLY the distant overflow emitters (#25+) into the lightmap!
+    if (sorted.length > POINT_LIGHT_POOL_SIZE && this.cachedWorldRef) {
+      if (forceRebake) {
+        this.bakeLanternLightmap(this.cachedWorldRef, sorted.slice(POINT_LIGHT_POOL_SIZE));
+      }
+      this.sharedShaderUniforms.uLanternStrength.value = glow;
+    } else {
+      this.sharedShaderUniforms.uLanternStrength.value = 0;
+    }
+  }
+
+  private bakeLanternLightmap(world: ChunkedWorld, emitters: LightEmitterSpec[]): void {
     this.lanternTexData.fill(0);
     if (emitters.length === 0) {
       this.lanternTexture.needsUpdate = true;
@@ -814,10 +929,10 @@ export class SceneManager {
           if (d3Sq >= cutoffSq) continue;
 
           const d3 = Math.sqrt(d3Sq);
-          // True Lambertian incidence angle cos(theta) = height / d3 so wide lawns keep deep Dusk shadows between pools!
-          const cosIncidence = lightHeightDelta > -0.35
-            ? Math.max(0.06, Math.min(1.0, ( Math.max(0.35, lightHeightDelta) ) / d3))
-            : 0.05;
+          const cosIncidence =
+            lightHeightDelta > -0.35
+              ? Math.max(0.06, Math.min(1.0, Math.max(0.35, lightHeightDelta) / d3))
+              : 0.05;
           const rangeFactor = Math.max(0, 1.0 - d3Sq * d3Sq * invCutoff4);
           const atten = ((rangeFactor * rangeFactor) / Math.pow(Math.max(d3, 0.55), 1.5)) * cosIncidence * 1.35;
 
@@ -844,9 +959,6 @@ export class SceneManager {
     this.lanternTexture.needsUpdate = true;
   }
 
-  /**
-   * Zero-allocation analytical heightfield raymarch (< 0.008ms, ~25x faster than raycasting 50+ chunk meshes!).
-   */
   public pickWorldCell(ndcX: number, ndcY: number, world: ChunkedWorld): { wx: number; wz: number } | null {
     const rayOrigin = this.camera.position;
     const farPoint = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera);
@@ -876,18 +988,19 @@ export class SceneManager {
 
       const h = world.getHeight(wx, wz);
       if (h > 0 && py <= stepsToWorldY(h)) {
-        // Refine 1 half-step back along ray so steep cliff clicks select accurately
         const tMid = Math.max(0, t - stepSize * 0.5);
         const mx = worldToCellCoord(rayOrigin.x + dir.x * tMid);
         const mz = worldToCellCoord(rayOrigin.z + dir.z * tMid);
-        if (world.isWithinPlayableBounds(mx, mz) && rayOrigin.y + dir.y * tMid <= stepsToWorldY(world.getHeight(mx, mz))) {
+        if (
+          world.isWithinPlayableBounds(mx, mz) &&
+          rayOrigin.y + dir.y * tMid <= stepsToWorldY(world.getHeight(mx, mz))
+        ) {
           return { wx: mx, wz: mz };
         }
         return { wx, wz };
       }
     }
 
-    // Fallback: intersect sea-level sculpting plane so players can raise new sandbars in open water!
     if (dir.y < 0 && rayOrigin.y > seaY) {
       const tSea = (seaY - rayOrigin.y) / dir.y;
       const wx = worldToCellCoord(rayOrigin.x + dir.x * tSea);
@@ -917,25 +1030,8 @@ export class SceneManager {
     const dt = Math.min(0.1, Math.max(0.001, rawDtSec));
     this.lastFrameTime = elapsedSeconds;
 
-    // Adaptive tablet DPR safeguard if sustained frame time exceeds 21ms (<47fps)
-    if (rawDtSec > 0.002 && rawDtSec < 0.25) {
-      this.rollingFrameDeltaMs = this.rollingFrameDeltaMs * 0.9 + rawDtSec * 1000 * 0.1;
-      if (this.rollingFrameDeltaMs > 21.5 && this.adaptiveDprScale > 0.72) {
-        this.slowFrameStreak++;
-        if (this.slowFrameStreak > 24) {
-          this.adaptiveDprScale = Math.max(0.7, this.adaptiveDprScale - 0.15);
-          this.slowFrameStreak = 0;
-          this.handleResize();
-        }
-      } else {
-        this.slowFrameStreak = 0;
-      }
-    }
-
-    // 1 float uniform drives ALL instanced trees, reeds, lily pads, and rowboats on GPU!
     this.sharedShaderUniforms.uTime.value = elapsedSeconds;
 
-    // Update spinning windmill rotor batch
     if (this.rotorBatch && this.rotorStates.length > 0) {
       const rotMat = new THREE.Matrix4();
       const outMat = new THREE.Matrix4();
@@ -1003,6 +1099,9 @@ export class SceneManager {
       b.dispose();
     }
     this.instancedBatches.length = 0;
+    for (const pl of this.pointLightPool) {
+      pl.dispose();
+    }
     this.propCatalog.dispose();
     this.atlasTexture.dispose();
     this.lanternTexture.dispose();

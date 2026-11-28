@@ -427,9 +427,64 @@ body,
 }
 
 .modal-sub {
-  margin: 6px 0 12px;
+  margin: 12px 0 10px;
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.quality-section {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.quality-label-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.quality-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-warm);
+}
+
+.quality-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.quality-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  background: rgba(0, 0, 0, 0.22);
+  padding: 3px;
+  border-radius: 10px;
+}
+
+.quality-btn {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.quality-btn.active {
+  background: var(--accent-bg);
+  border-color: rgba(255, 224, 158, 0.55);
+  color: var(--text-main);
 }
 
 .slot-list {
