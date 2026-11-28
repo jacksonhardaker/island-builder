@@ -215,6 +215,9 @@ export class SceneManager {
         depthWrite: false,
       });
       const puffMesh = new THREE.Mesh(puffGeo, mat);
+      // Render after transparent ocean (renderOrder=2) and ponds (renderOrder=3)
+      // so smoke depth-tests cleanly in front of water instead of being overwritten by water!
+      puffMesh.renderOrder = 6;
       puffMesh.visible = false;
       this.ambientGroup.add(puffMesh);
       this.smokePuffs.push({
@@ -597,7 +600,9 @@ export class SceneManager {
         );
         const s = 0.65 + t * 1.15;
         puff.mesh.scale.set(s, s, s);
-        (puff.mesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(t * Math.PI) * 0.48;
+        const puffMat = puff.mesh.material as THREE.MeshBasicMaterial;
+        puffMat.color.set('#ffffff').lerp(this.currentLighting.skyHorizonColor, 0.28);
+        puffMat.opacity = Math.sin(t * Math.PI) * 0.46;
       }
     } else {
       for (const puff of this.smokePuffs) {
