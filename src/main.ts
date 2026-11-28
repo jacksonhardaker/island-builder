@@ -4,6 +4,11 @@ import { ProgressionEngine } from './core/progression/ProgressionEngine';
 import { CommandHistory } from './core/tools/CommandHistory';
 import { ChunkedWorld } from './core/world/ChunkedWorld';
 import { createStarterIsland } from './core/world/WorldGenerator';
+import {
+  applyBenchmarkPreset,
+  BenchmarkPresetId,
+  collectBenchmarkMetrics,
+} from './debug/VisualBenchmarkScene';
 import { GestureController } from './input/GestureController';
 import { SceneManager } from './render/SceneManager';
 import { DEFAULT_SLOTS, IslandSaveStore, SavedIslandRecord } from './storage/IslandSaveStore';
@@ -180,6 +185,24 @@ async function bootstrap(): Promise<void> {
   hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay());
   evaluateAndScheduleSave(false);
 
+  // Optional deterministic visual & performance benchmark hook (?bench=heavy_dusk&freeze=1)
+  const params = new URLSearchParams(window.location.search);
+  const benchPreset = params.get('bench') as BenchmarkPresetId | null;
+  const freezeTime = params.get('freeze') === '1';
+  let benchSyncMs = 0;
+  let benchLogged = false;
+
+  if (benchPreset) {
+    const applied = applyBenchmarkPreset(benchPreset, sceneManager);
+    world = applied.world;
+    benchSyncMs = applied.syncWorldMs;
+    gestures.setWorld(world);
+    hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay());
+    if (params.get('hidehud') === '1') {
+      hudRoot.style.display = 'none';
+    }
+  }
+
   window.addEventListener('resize', () => sceneManager.handleResize());
 
   window.addEventListener('keydown', (e) => {
@@ -201,9 +224,24 @@ async function bootstrap(): Promise<void> {
   });
 
   const startTime = performance.now();
+  let frameCounter = 0;
   const animate = (now: number) => {
-    const elapsedSeconds = (now - startTime) * 0.001;
+    const elapsedSeconds = freezeTime ? 4.2 : (now - startTime) * 0.001;
     sceneManager.renderFrame(elapsedSeconds);
+    frameCounter++;
+    if (benchPreset && !benchLogged && frameCounter === 4) {
+      benchLogged = true;
+      const report = collectBenchmarkMetrics(benchPreset, world, sceneManager, benchSyncMs);
+      console.info('[BENCH_METRICS]', JSON.stringify(report));
+      let scriptTag = document.getElementById('bench-metrics') as HTMLScriptElement | null;
+      if (!scriptTag) {
+        scriptTag = document.createElement('script');
+        scriptTag.id = 'bench-metrics';
+        scriptTag.type = 'application/ld+json';
+        document.head.appendChild(scriptTag);
+      }
+      scriptTag.textContent = JSON.stringify(report);
+    }
     requestAnimationFrame(animate);
   };
   requestAnimationFrame(animate);

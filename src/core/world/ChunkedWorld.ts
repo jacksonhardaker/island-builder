@@ -13,8 +13,13 @@ import {
 
 export class ChunkedWorld {
   private chunks = new Map<string, IslandChunk>();
+  private fastChunks = new Map<number, IslandChunk>();
   public playableHalfExtent: number;
   public versionCounter = 0;
+
+  private static fastKey(cx: number, cz: number): number {
+    return ((cx + 32768) << 16) | ((cz + 32768) & 0xffff);
+  }
 
   /**
    * Default playableHalfExtent = 64 cells -> 128x128 fine 0.25u blocks (= 32x32 world units).
@@ -90,11 +95,12 @@ export class ChunkedWorld {
   }
 
   public getOrCreateChunk(cx: number, cz: number): IslandChunk {
-    const key = ChunkedWorld.chunkKey(cx, cz);
-    let chunk = this.chunks.get(key);
+    const fKey = ChunkedWorld.fastKey(cx, cz);
+    let chunk = this.fastChunks.get(fKey);
     if (!chunk) {
       chunk = new IslandChunk(cx, cz);
-      this.chunks.set(key, chunk);
+      this.fastChunks.set(fKey, chunk);
+      this.chunks.set(ChunkedWorld.chunkKey(cx, cz), chunk);
     }
     return chunk;
   }
@@ -104,21 +110,18 @@ export class ChunkedWorld {
   }
 
   public getHeight(wx: number, wz: number): number {
-    const { cx, cz, index } = ChunkedWorld.worldToChunkCoords(wx, wz);
-    const chunk = this.chunks.get(ChunkedWorld.chunkKey(cx, cz));
-    return chunk ? chunk.heights[index] : MIN_HEIGHT_STEPS;
+    const chunk = this.fastChunks.get((((wx >> 4) + 32768) << 16) | (((wz >> 4) + 32768) & 0xffff));
+    return chunk ? chunk.heights[((wz & 15) << 4) | (wx & 15)] : MIN_HEIGHT_STEPS;
   }
 
   public getWaterLevel(wx: number, wz: number): number {
-    const { cx, cz, index } = ChunkedWorld.worldToChunkCoords(wx, wz);
-    const chunk = this.chunks.get(ChunkedWorld.chunkKey(cx, cz));
-    return chunk ? chunk.waterLevels[index] : SEA_LEVEL_STEPS;
+    const chunk = this.fastChunks.get((((wx >> 4) + 32768) << 16) | (((wz >> 4) + 32768) & 0xffff));
+    return chunk ? chunk.waterLevels[((wz & 15) << 4) | (wx & 15)] : SEA_LEVEL_STEPS;
   }
 
   public getMaterial(wx: number, wz: number): SurfaceMaterial {
-    const { cx, cz, index } = ChunkedWorld.worldToChunkCoords(wx, wz);
-    const chunk = this.chunks.get(ChunkedWorld.chunkKey(cx, cz));
-    return chunk ? (chunk.materials[index] as SurfaceMaterial) : SurfaceMaterial.Sand;
+    const chunk = this.fastChunks.get((((wx >> 4) + 32768) << 16) | (((wz >> 4) + 32768) & 0xffff));
+    return chunk ? (chunk.materials[((wz & 15) << 4) | (wx & 15)] as SurfaceMaterial) : SurfaceMaterial.Sand;
   }
 
   public getCellSnapshot(wx: number, wz: number): CellSnapshot {
@@ -262,9 +265,11 @@ export class ChunkedWorld {
   public static fromJSON(data: SerializedWorld): ChunkedWorld {
     const world = new ChunkedWorld(data.playableHalfExtent);
     world.chunks.clear();
+    world.fastChunks.clear();
     for (const cData of data.chunks) {
       const chunk = IslandChunk.fromJSON(cData);
       world.chunks.set(ChunkedWorld.chunkKey(chunk.cx, chunk.cz), chunk);
+      world.fastChunks.set(ChunkedWorld.fastKey(chunk.cx, chunk.cz), chunk);
     }
     world.ensurePlayableChunksAllocated();
     world.markAllChunksDirty();
