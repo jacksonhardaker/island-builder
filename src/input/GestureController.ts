@@ -20,7 +20,7 @@ export class GestureController {
   private readonly onWorldChanged: () => void;
 
   public activeTool: SculptToolId = 'raise';
-  public brushRadius = 1;
+  public brushRadius = 6; // Medium smooth bell-curve brush (1.5 world units)
 
   private pointers = new Map<number, ActivePointer>();
   private activeBrushSession: TerrainBrushSession | null = null;
@@ -107,7 +107,7 @@ export class GestureController {
           tool: this.activeTool,
           radius: this.brushRadius,
         });
-        this.applyBrushAtPoint(e.clientX, e.clientY);
+        this.applyBrushAtPoint(e.clientX, e.clientY, true);
       } else if (this.pointers.size === 2) {
         // Second finger touched! Roll back any brief (<120ms) accidental single-finger poke before pinching
         if (this.activeBrushSession) {
@@ -210,13 +210,13 @@ export class GestureController {
     );
   }
 
-  private applyBrushAtPoint(clientX: number, clientY: number): void {
+  private applyBrushAtPoint(clientX: number, clientY: number, forceStamp = false): void {
     if (!this.activeBrushSession) return;
     const ndc = this.toNdc(clientX, clientY);
     const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world);
     if (!picked) return;
 
-    const changed = this.activeBrushSession.applyAt(picked.wx, picked.wz);
+    const changed = this.activeBrushSession.applyAt(picked.wx, picked.wz, forceStamp);
     this.sceneManager.setBrushCursor(picked.wx, picked.wz, this.world, this.brushRadius);
 
     if (changed) {

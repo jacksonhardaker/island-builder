@@ -8,14 +8,14 @@ import { GestureController } from './input/GestureController';
 import { SceneManager } from './render/SceneManager';
 import { HudController } from './ui/HudController';
 
-const LOCAL_SAVE_KEY = 'pocket_atoll_phase1_world_v1';
+const LOCAL_SAVE_KEY = 'pocket_atoll_hifi_world_v2';
 
 function loadOrCreateWorld(): ChunkedWorld {
   try {
     const raw = localStorage.getItem(LOCAL_SAVE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as SerializedWorld;
-      if (parsed && parsed.version === 1 && Array.isArray(parsed.chunks)) {
+      if (parsed && parsed.version === 2 && Array.isArray(parsed.chunks)) {
         return ChunkedWorld.fromJSON(parsed);
       }
     }

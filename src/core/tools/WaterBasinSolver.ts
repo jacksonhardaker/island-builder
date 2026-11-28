@@ -11,14 +11,14 @@ const DIRS_4: ReadonlyArray<[number, number]> = [
 
 /**
  * Finds the highest enclosed water surface level around (seedX, seedZ) up to maxBasinCells.
- * If the depression is bounded by higher terrain, fills the enclosed basin with smooth perched pond water!
+ * Scaled for 0.25u fine voxel cells (up to 1600 cells = 10x10 world units).
  */
 export function fillEnclosedBasin(
   world: ChunkedWorld,
   seedX: number,
   seedZ: number,
   recorder?: StrokeRecorder,
-  maxBasinCells = 128
+  maxBasinCells = 1600
 ): number {
   const startH = world.getHeight(seedX, seedZ);
   if (startH < SEA_LEVEL_STEPS) {
@@ -27,22 +27,23 @@ export function fillEnclosedBasin(
     return SEA_LEVEL_STEPS;
   }
 
-  // Test candidate water levels starting from startH + 1 upward to find highest valid enclosed rim
   let bestWaterLevel = 0;
   let bestBasinCells: Array<[number, number]> = [];
+  const maxRiseSearch = Math.min(MAX_HEIGHT_STEPS, startH + 14);
 
-  for (let candidateLevel = startH + 1; candidateLevel <= Math.min(MAX_HEIGHT_STEPS, startH + 4); candidateLevel++) {
+  for (let candidateLevel = startH + 1; candidateLevel <= maxRiseSearch; candidateLevel++) {
     const visited = new Set<string>();
     const queue: Array<[number, number]> = [[seedX, seedZ]];
     visited.add(`${seedX},${seedZ}`);
     let leaked = false;
+    let qHead = 0;
 
-    while (queue.length > 0) {
+    while (qHead < queue.length) {
       if (visited.size > maxBasinCells) {
         leaked = true;
         break;
       }
-      const [cx, cz] = queue.shift()!;
+      const [cx, cz] = queue[qHead++];
       if (!world.isWithinPlayableBounds(cx, cz)) {
         leaked = true;
         break;
@@ -69,10 +70,7 @@ export function fillEnclosedBasin(
 
     if (!leaked) {
       bestWaterLevel = candidateLevel;
-      bestBasinCells = Array.from(visited).map((k) => {
-        const [xs, zs] = k.split(',');
-        return [Number(xs), Number(zs)];
-      });
+      bestBasinCells = queue;
     } else {
       break;
     }
@@ -92,10 +90,6 @@ export function fillEnclosedBasin(
   return 0;
 }
 
-/**
- * Reconciles water levels in and around edited terrain cells so raised blocks displace water,
- * carved ocean coves fill to sea level, and breached highland ponds drain naturally to their new rim.
- */
 export function reconcileWaterRegion(
   world: ChunkedWorld,
   minX: number,
@@ -135,15 +129,14 @@ function validateOrDrainPerchedPond(
   globalVisited: Set<string>,
   recorder?: StrokeRecorder
 ): void {
-  const pondCells: Array<[number, number]> = [];
   const queue: Array<[number, number]> = [[startX, startZ]];
   const localVisited = new Set<string>([`${startX},${startZ}`]);
   let minRimHeight = pondLevel;
+  let qHead = 0;
 
-  while (queue.length > 0 && localVisited.size <= 200) {
-    const [cx, cz] = queue.shift()!;
+  while (qHead < queue.length && localVisited.size <= 2400) {
+    const [cx, cz] = queue[qHead++];
     globalVisited.add(`${cx},${cz}`);
-    pondCells.push([cx, cz]);
 
     for (const [dx, dz] of DIRS_4) {
       const nx = cx + dx;
@@ -158,7 +151,6 @@ function validateOrDrainPerchedPond(
         localVisited.add(nKey);
         queue.push([nx, nz]);
       } else if (nh < minRimHeight) {
-        // Rim was lowered below pondLevel! Check if there's an un-watered cell inside a newly expanded basin or a leak
         minRimHeight = Math.min(minRimHeight, nh);
       }
     }
@@ -166,7 +158,7 @@ function validateOrDrainPerchedPond(
 
   if (minRimHeight < pondLevel) {
     const targetLevel = minRimHeight > SEA_LEVEL_STEPS ? minRimHeight : 0;
-    for (const [px, pz] of pondCells) {
+    for (const [px, pz] of queue) {
       const ph = world.getHeight(px, pz);
       recorder?.recordBefore(px, pz);
       if (targetLevel > ph) {
@@ -174,7 +166,7 @@ function validateOrDrainPerchedPond(
       } else {
         world.setCell(px, pz, {
           waterLevel: ph < SEA_LEVEL_STEPS ? SEA_LEVEL_STEPS : 0,
-          material: ph <= SEA_LEVEL_STEPS ? SurfaceMaterial.Sand : SurfaceMaterial.Grass,
+          material: ph <= SEA_LEVEL_STEPS + 2 ? SurfaceMaterial.Sand : SurfaceMaterial.Grass,
         });
       }
     }

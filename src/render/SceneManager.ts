@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { ChunkedWorld } from '../core/world/ChunkedWorld';
 import {
+  BLOCK_WORLD_SIZE,
+  cellToWorldX,
+  cellToWorldZ,
   SEA_LEVEL_STEPS,
   stepsToWorldY,
   waterStepsToWorldY,
+  worldToCellCoord,
 } from '../core/world/types';
 import { evaluateLightingAtTime, LightingState } from './lighting/TimeOfDayPresets';
 import { TiltShiftComposer } from './postfx/TiltShiftComposer';
@@ -34,7 +38,7 @@ export class SceneManager {
   private readonly brushCursorGroup = new THREE.Group();
   private readonly brushRingMesh: THREE.Mesh;
 
-  private timeOfDay = 0.33; // Default Sunny Midday
+  private timeOfDay = 0.33;
   private currentLighting: LightingState;
   private lastSyncedWorldVersion = -1;
   private animatedPropMeshes: Array<{
@@ -44,28 +48,26 @@ export class SceneManager {
     baseY: number;
   }> = [];
 
-  // Camera spherical orbit around focal point
   public readonly cameraTarget = new THREE.Vector3(0, 2.2, 0);
-  public cameraDistance = 24;
-  public cameraPolar = THREE.MathUtils.degToRad(50); // Tilt-shift miniature angle!
+  public cameraDistance = 23.5;
+  public cameraPolar = THREE.MathUtils.degToRad(50);
   public cameraAzimuth = THREE.MathUtils.degToRad(38);
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: false, // Post-FX composer manages targets; crisp pixel art stays sharp
+      antialias: false,
       powerPreference: 'high-performance',
     });
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
-    this.renderer.toneMapping = THREE.NoToneMapping; // Handled explicitly in TiltShiftComposer
+    this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
 
-    // Slightly narrower miniature FOV (36 deg) sells the macro tilt-shift diorama lens!
     this.camera = new THREE.PerspectiveCamera(
       36,
       window.innerWidth / Math.max(1, window.innerHeight),
@@ -79,7 +81,6 @@ export class SceneManager {
       window.innerHeight * dpr
     );
 
-    // Sky horizon dome
     this.skyDomeMaterial = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -109,7 +110,6 @@ export class SceneManager {
     this.skyDomeMesh = new THREE.Mesh(new THREE.SphereGeometry(320, 24, 16), this.skyDomeMaterial);
     this.scene.add(this.skyDomeMesh);
 
-    // Crisp pixel-art materials
     this.atlasTexture = createPixelAtlasTexture();
     this.terrainMaterial = new THREE.MeshStandardMaterial({
       map: this.atlasTexture,
@@ -128,32 +128,31 @@ export class SceneManager {
     this.scene.add(this.propGroup);
     this.scene.add(this.waterSystem.group);
 
-    // Sun & sky hemisphere lights
     this.hemiLight = new THREE.HemisphereLight('#9be0ff', '#8c7d65', 1.15);
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight('#fff6e3', 2.75);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.mapSize.set(1536, 1536);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 95;
-    const shadowBound = 24;
+    const shadowBound = 22;
     this.sunLight.shadow.camera.left = -shadowBound;
     this.sunLight.shadow.camera.right = shadowBound;
     this.sunLight.shadow.camera.top = shadowBound;
     this.sunLight.shadow.camera.bottom = -shadowBound;
-    this.sunLight.shadow.bias = -0.0008;
-    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.bias = -0.0006;
+    this.sunLight.shadow.normalBias = 0.018;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Elevated brush selection ring
-    const ringGeo = new THREE.RingGeometry(0.42, 0.54, 28);
+    // Unit-radius selection ring scaled dynamically to (radius + 0.5) * BLOCK_WORLD_SIZE
+    const ringGeo = new THREE.RingGeometry(0.92, 1.0, 36);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
       color: '#fff7d6',
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.85,
       side: THREE.DoubleSide,
       depthTest: false,
     });
@@ -194,16 +193,16 @@ export class SceneManager {
     this.skyDomeMaterial.uniforms.uHorizon.value.copy(l.skyHorizonColor);
 
     for (const pl of this.cottageLanternLights) {
-      pl.intensity = l.lanternGlowStrength * 3.2;
+      pl.intensity = l.lanternGlowStrength * 3.4;
     }
   }
 
   public updateCameraTransform(): void {
-    this.cameraDistance = THREE.MathUtils.clamp(this.cameraDistance, 11, 52);
+    this.cameraDistance = THREE.MathUtils.clamp(this.cameraDistance, 8, 52);
     this.cameraPolar = THREE.MathUtils.clamp(
       this.cameraPolar,
-      THREE.MathUtils.degToRad(26),
-      THREE.MathUtils.degToRad(66)
+      THREE.MathUtils.degToRad(24),
+      THREE.MathUtils.degToRad(68)
     );
     this.cameraTarget.x = THREE.MathUtils.clamp(this.cameraTarget.x, -26, 26);
     this.cameraTarget.z = THREE.MathUtils.clamp(this.cameraTarget.z, -26, 26);
@@ -217,9 +216,8 @@ export class SceneManager {
     );
     this.camera.lookAt(this.cameraTarget);
 
-    // Zooming in strengthens the miniature macro tilt-shift blur; zooming out softens it slightly
-    const zoomFactor = 1.0 - THREE.MathUtils.clamp((this.cameraDistance - 12) / 38, 0, 1) * 0.35;
-    this.composer.setTiltShiftParams(0.49, 0.95 * zoomFactor);
+    const zoomFactor = 1.0 - THREE.MathUtils.clamp((this.cameraDistance - 10) / 38, 0, 1) * 0.35;
+    this.composer.setTiltShiftParams(0.49, 0.94 * zoomFactor);
 
     if (this.currentLighting) {
       this.sunLight.position.copy(this.cameraTarget).addScaledVector(this.currentLighting.sunDirection, 42);
@@ -227,7 +225,7 @@ export class SceneManager {
     }
   }
 
-  public setBrushCursor(wx: number | null, wz: number | null, world: ChunkedWorld, radius: number): void {
+  public setBrushCursor(wx: number | null, wz: number | null, world: ChunkedWorld, radiusCells: number): void {
     if (wx === null || wz === null || !world.isWithinPlayableBounds(wx, wz)) {
       this.brushCursorGroup.visible = false;
       return;
@@ -236,9 +234,12 @@ export class SceneManager {
     const w = world.getWaterLevel(wx, wz);
     const surfaceY = Math.max(stepsToWorldY(h), w > h ? waterStepsToWorldY(w) : 0);
 
-    this.brushCursorGroup.position.set(wx + 0.5, surfaceY + 0.08, wz + 0.5);
-    const scale = radius <= 0 ? 1.0 : radius * 2.05;
-    this.brushRingMesh.scale.set(scale, 1, scale);
+    const worldX = cellToWorldX(wx) + BLOCK_WORLD_SIZE * 0.5;
+    const worldZ = cellToWorldZ(wz) + BLOCK_WORLD_SIZE * 0.5;
+    this.brushCursorGroup.position.set(worldX, surfaceY + 0.06, worldZ);
+
+    const worldRadius = Math.max(0.2, (radiusCells + 0.5) * BLOCK_WORLD_SIZE);
+    this.brushRingMesh.scale.set(worldRadius, 1, worldRadius);
     this.brushCursorGroup.visible = true;
   }
 
@@ -259,10 +260,12 @@ export class SceneManager {
       if (existing) {
         existing.geometry.dispose();
         existing.geometry = newGeo;
+        existing.visible = newGeo.index !== null && newGeo.index.count > 0;
       } else {
         const mesh = new THREE.Mesh(newGeo, this.terrainMaterial);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        mesh.visible = newGeo.index !== null && newGeo.index.count > 0;
         this.chunkMeshes.set(key, mesh);
         this.chunkGroup.add(mesh);
       }
@@ -295,9 +298,12 @@ export class SceneManager {
       const isFloating = ent.prefabId === 'lily_pad';
       const baseY = isFloating && w > h ? waterStepsToWorldY(w) + 0.01 : stepsToWorldY(h);
 
-      mesh.position.set(ent.wx + 0.5, baseY, ent.wz + 0.5);
+      const worldX = cellToWorldX(ent.wx) + BLOCK_WORLD_SIZE * 0.5;
+      const worldZ = cellToWorldZ(ent.wz) + BLOCK_WORLD_SIZE * 0.5;
+
+      mesh.position.set(worldX, baseY, worldZ);
       mesh.rotation.y = (ent.rotationQuarterTurns * Math.PI) / 2;
-      const s = 0.92 + ent.scaleSeed * 0.16;
+      const s = ent.prefabId === 'cottage' ? 1.0 : 0.92 + ent.scaleSeed * 0.16;
       mesh.scale.set(s, s, s);
 
       this.propGroup.add(mesh);
@@ -306,44 +312,44 @@ export class SceneManager {
       this.animatedPropMeshes.push({
         mesh,
         kind: isTree ? 'tree' : isFloating ? 'float' : 'static',
-        phase: ent.wx * 0.7 + ent.wz * 1.1,
+        phase: worldX * 0.8 + worldZ * 1.1,
         baseY,
       });
 
       if (ent.prefabId === 'cottage') {
-        const warmLight = new THREE.PointLight('#ffaa4c', this.currentLighting.lanternGlowStrength * 3.2, 6.5, 1.6);
-        warmLight.position.set(ent.wx + 0.5, baseY + 0.85, ent.wz + 0.5);
+        const warmLight = new THREE.PointLight('#ffaa4c', this.currentLighting.lanternGlowStrength * 3.4, 7.5, 1.6);
+        warmLight.position.set(worldX, baseY + 0.85, worldZ);
         this.scene.add(warmLight);
         this.cottageLanternLights.push(warmLight);
       }
     }
   }
 
-  /**
-   * Raycasts normalized device coordinates (-1..1) onto the voxel island or sea-level sculpting plane.
-   */
   public pickWorldCell(ndcX: number, ndcY: number, world: ChunkedWorld): { wx: number; wz: number } | null {
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
 
-    const hits = raycaster.intersectObjects(Array.from(this.chunkMeshes.values()), false);
+    const visibleMeshes: THREE.Object3D[] = [];
+    for (const m of this.chunkMeshes.values()) {
+      if (m.visible) visibleMeshes.push(m);
+    }
+
+    const hits = raycaster.intersectObjects(visibleMeshes, false);
     if (hits.length > 0) {
       const hit = hits[0];
-      // Step slightly inward from face normal so clicking a cliff side selects that block cleanly
-      const p = hit.point.clone().addScaledVector(hit.face?.normal ?? new THREE.Vector3(0, 1, 0), -0.08);
-      const wx = Math.floor(p.x);
-      const wz = Math.floor(p.z);
+      const p = hit.point.clone().addScaledVector(hit.face?.normal ?? new THREE.Vector3(0, 1, 0), -0.04);
+      const wx = worldToCellCoord(p.x);
+      const wz = worldToCellCoord(p.z);
       if (world.isWithinPlayableBounds(wx, wz)) {
         return { wx, wz };
       }
     }
 
-    // Fallback: intersect sea-level horizontal plane so players can tap open water to raise new sandbars!
     const seaPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -waterStepsToWorldY(SEA_LEVEL_STEPS));
     const target = new THREE.Vector3();
     if (raycaster.ray.intersectPlane(seaPlane, target)) {
-      const wx = Math.floor(target.x);
-      const wz = Math.floor(target.z);
+      const wx = worldToCellCoord(target.x);
+      const wz = worldToCellCoord(target.z);
       if (world.isWithinPlayableBounds(wx, wz)) {
         return { wx, wz };
       }
@@ -364,13 +370,12 @@ export class SceneManager {
   }
 
   public renderFrame(elapsedSeconds: number): void {
-    // Gentle cozy breeze sway on voxel trees & water bobbing on lily pads
     for (const item of this.animatedPropMeshes) {
       if (item.kind === 'tree') {
-        item.mesh.rotation.z = Math.sin(elapsedSeconds * 1.5 + item.phase) * 0.035;
-        item.mesh.rotation.x = Math.cos(elapsedSeconds * 1.2 + item.phase) * 0.025;
+        item.mesh.rotation.z = Math.sin(elapsedSeconds * 1.45 + item.phase) * 0.03;
+        item.mesh.rotation.x = Math.cos(elapsedSeconds * 1.15 + item.phase) * 0.022;
       } else if (item.kind === 'float') {
-        item.mesh.position.y = item.baseY + Math.sin(elapsedSeconds * 1.8 + item.phase) * 0.022;
+        item.mesh.position.y = item.baseY + Math.sin(elapsedSeconds * 1.8 + item.phase) * 0.016;
       }
     }
 

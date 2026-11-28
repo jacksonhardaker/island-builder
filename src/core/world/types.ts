@@ -1,9 +1,13 @@
 export const CHUNK_SIZE = 16;
-export const HALF_BLOCK_UNIT = 0.5;
-export const SEA_LEVEL_STEPS = 4; // Dry beach starts at height=4 (y=2.0)
-export const WATER_SURFACE_OFFSET = 0.18; // Sea surface sits at y = 4 * 0.5 - 0.18 = 1.82
-export const MIN_HEIGHT_STEPS = 1;
-export const MAX_HEIGHT_STEPS = 24;
+
+// Quarter-scale fine voxel dimensions (4x finer horizontally & vertically than Phase 1 initial)
+export const BLOCK_WORLD_SIZE = 0.25; // Each block is 0.25 x 0.25 world units
+export const HEIGHT_STEP_UNIT = 0.125; // Each elevation step is 0.125 world units (8 steps = 1.0 world unit)
+
+export const MIN_HEIGHT_STEPS = 0; // Deep abyss floor (y = 0.0, culled under opaque deep ocean)
+export const SEA_LEVEL_STEPS = 16; // Dry beach starts at step 16 (y = 2.00)
+export const WATER_SURFACE_OFFSET = 0.065; // Calm sea surface at y = 2.00 - 0.065 = 1.935
+export const MAX_HEIGHT_STEPS = 96; // Up to y = 12.00 (80 gradual micro-steps above sea level)
 
 export enum SurfaceMaterial {
   Sand = 0,
@@ -49,15 +53,27 @@ export interface SerializedChunk {
 }
 
 export interface SerializedWorld {
-  version: 1;
+  version: 2;
   playableHalfExtent: number;
   chunks: SerializedChunk[];
 }
 
+export function cellToWorldX(wx: number): number {
+  return wx * BLOCK_WORLD_SIZE;
+}
+
+export function cellToWorldZ(wz: number): number {
+  return wz * BLOCK_WORLD_SIZE;
+}
+
+export function worldToCellCoord(worldCoord: number): number {
+  return Math.floor(worldCoord / BLOCK_WORLD_SIZE);
+}
+
 export function stepsToWorldY(steps: number): number {
-  return steps * HALF_BLOCK_UNIT;
+  return steps * HEIGHT_STEP_UNIT;
 }
 
 export function waterStepsToWorldY(waterSteps: number): number {
-  return waterSteps * HALF_BLOCK_UNIT - WATER_SURFACE_OFFSET;
+  return waterSteps * HEIGHT_STEP_UNIT - WATER_SURFACE_OFFSET;
 }

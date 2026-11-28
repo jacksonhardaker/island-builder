@@ -31,7 +31,7 @@ export class HudController {
   private readonly root: HTMLElement;
   private readonly callbacks: HudCallbacks;
   private activeTool: SculptToolId = 'raise';
-  private activeRadius = 1;
+  private activeRadius = 6;
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
@@ -82,9 +82,9 @@ export class HudController {
         <div class="dock-meta-row">
           <span class="tool-hint" id="tool-hint-text">Raise sandbars &amp; stepped hills</span>
           <div class="size-selector" role="group" aria-label="Brush size">
-            <button class="size-chip" data-radius="0">1×</button>
-            <button class="size-chip active" data-radius="1">3×</button>
-            <button class="size-chip" data-radius="2">5×</button>
+            <button class="size-chip" data-radius="3" title="Small brush">S</button>
+            <button class="size-chip active" data-radius="6" title="Medium brush">M</button>
+            <button class="size-chip" data-radius="10" title="Large brush">L</button>
           </div>
         </div>
 

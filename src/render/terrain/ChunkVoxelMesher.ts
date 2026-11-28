@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { ChunkedWorld } from '../../core/world/ChunkedWorld';
 import { IslandChunk } from '../../core/world/IslandChunk';
 import {
+  BLOCK_WORLD_SIZE,
   CHUNK_SIZE,
+  MIN_HEIGHT_STEPS,
   SEA_LEVEL_STEPS,
   stepsToWorldY,
   SurfaceMaterial,
@@ -26,15 +28,14 @@ function selectTopTile(
 ): AtlasTile {
   switch (mat) {
     case SurfaceMaterial.Sand: {
-      if (h <= SEA_LEVEL_STEPS) {
-        // Check if bordering water for wet sand shoreline band
-        const touchesWater =
+      if (h <= SEA_LEVEL_STEPS + 1) {
+        const nearWater =
+          h < SEA_LEVEL_STEPS ||
           world.getWaterLevel(wx + 1, wz) > world.getHeight(wx + 1, wz) ||
           world.getWaterLevel(wx - 1, wz) > world.getHeight(wx - 1, wz) ||
           world.getWaterLevel(wx, wz + 1) > world.getHeight(wx, wz + 1) ||
-          world.getWaterLevel(wx, wz - 1) > world.getHeight(wx, wz - 1) ||
-          h < SEA_LEVEL_STEPS;
-        return touchesWater ? AtlasTile.WetSandTop : AtlasTile.SandTop;
+          world.getWaterLevel(wx, wz - 1) > world.getHeight(wx, wz - 1);
+        return nearWater ? AtlasTile.WetSandTop : AtlasTile.SandTop;
       }
       return AtlasTile.SandTop;
     }
@@ -58,11 +59,11 @@ function selectTopTile(
 }
 
 function selectSideTile(mat: SurfaceMaterial, depthFromTopSteps: number, totalExposedSteps: number): AtlasTile {
-  if (mat === SurfaceMaterial.CliffStone || totalExposedSteps >= 5 && depthFromTopSteps >= 2) {
+  if (mat === SurfaceMaterial.CliffStone || (totalExposedSteps >= 12 && depthFromTopSteps >= 5)) {
     return AtlasTile.CliffSide;
   }
   if (mat === SurfaceMaterial.Sand) {
-    return depthFromTopSteps >= 3 ? AtlasTile.CliffSide : AtlasTile.WetSandTop;
+    return depthFromTopSteps >= 8 ? AtlasTile.CliffSide : AtlasTile.WetSandTop;
   }
   if (mat === SurfaceMaterial.PondBed) {
     return AtlasTile.PondBed;
@@ -75,18 +76,18 @@ function selectSideTile(mat: SurfaceMaterial, depthFromTopSteps: number, totalEx
   }
   if (mat === SurfaceMaterial.Grass || mat === SurfaceMaterial.LushMeadow) {
     if (depthFromTopSteps === 0) return AtlasTile.GrassSide;
-    if (depthFromTopSteps <= 2) return AtlasTile.SoilSide;
+    if (depthFromTopSteps <= 6) return AtlasTile.SoilSide;
     return AtlasTile.CliffSide;
   }
   return AtlasTile.SoilSide;
 }
 
 function computeCornerAO(hCenter: number, hSide1: number, hSide2: number, hCorner: number): number {
-  const s1 = hSide1 > hCenter ? Math.min(1.6, (hSide1 - hCenter) * 0.65) : 0;
-  const s2 = hSide2 > hCenter ? Math.min(1.6, (hSide2 - hCenter) * 0.65) : 0;
-  const c = hCorner > hCenter ? Math.min(1.2, (hCorner - hCenter) * 0.5) : 0;
+  const s1 = hSide1 > hCenter ? Math.min(1.5, (hSide1 - hCenter) * 0.28) : 0;
+  const s2 = hSide2 > hCenter ? Math.min(1.5, (hSide2 - hCenter) * 0.28) : 0;
+  const c = hCorner > hCenter ? Math.min(1.2, (hCorner - hCenter) * 0.22) : 0;
   const occ = s1 + s2 + c;
-  return Math.max(0.54, Math.min(1.0, 1.0 - occ * 0.15));
+  return Math.max(0.58, Math.min(1.0, 1.0 - occ * 0.14));
 }
 
 export function buildChunkTerrainGeometry(world: ChunkedWorld, chunk: IslandChunk): THREE.BufferGeometry {
@@ -104,18 +105,24 @@ export function buildChunkTerrainGeometry(world: ChunkedWorld, chunk: IslandChun
   for (let lz = 0; lz < CHUNK_SIZE; lz++) {
     for (let lx = 0; lx < CHUNK_SIZE; lx++) {
       const idx = IslandChunk.localIndex(lx, lz);
+      const h = chunk.heights[idx];
+
+      // Cull deep abyss seabed completely so empty ocean chunks emit 0 triangles
+      // and the surrounding deep ocean has 100% uniform color without chunk border seams!
+      if (h <= MIN_HEIGHT_STEPS) {
+        continue;
+      }
+
       const wx = baseWx + lx;
       const wz = baseWz + lz;
-      const h = chunk.heights[idx];
       const mat = chunk.materials[idx] as SurfaceMaterial;
 
-      const x0 = wx;
-      const x1 = wx + 1;
-      const z0 = wz;
-      const z1 = wz + 1;
+      const x0 = wx * BLOCK_WORLD_SIZE;
+      const x1 = (wx + 1) * BLOCK_WORLD_SIZE;
+      const z0 = wz * BLOCK_WORLD_SIZE;
+      const z1 = (wz + 1) * BLOCK_WORLD_SIZE;
       const yTop = stepsToWorldY(h);
 
-      // Sample 8 neighbors for AO, edge micro-bevel normals, and face culling
       const hN = world.getHeight(wx, wz - 1);
       const hS = world.getHeight(wx, wz + 1);
       const hW = world.getHeight(wx - 1, wz);
@@ -125,26 +132,36 @@ export function buildChunkTerrainGeometry(world: ChunkedWorld, chunk: IslandChun
       const hSW = world.getHeight(wx - 1, wz + 1);
       const hSE = world.getHeight(wx + 1, wz + 1);
 
-      // 1. TOP FACE (+Y) with 4-corner AO + subtle micro-bevel normals at drop-offs
+      // Map each 0.25u micro-block to its seamless 16x16 quadrant inside the 64x64 pixel-art tile!
+      const qx = ((wx % 4) + 4) % 4;
+      const qz = ((wz % 4) + 4) % 4;
       const topTile = selectTopTile(world, wx, wz, h, mat);
-      const topUV = getAtlasTileUV(topTile);
+      const topUV = getAtlasTileUV(
+        topTile,
+        qz * 0.25,
+        (qz + 1) * 0.25,
+        qx * 0.25,
+        (qx + 1) * 0.25
+      );
 
       const aoNW = computeCornerAO(h, hW, hN, hNW);
       const aoNE = computeCornerAO(h, hE, hN, hNE);
       const aoSE = computeCornerAO(h, hE, hS, hSE);
       const aoSW = computeCornerAO(h, hW, hS, hSW);
 
-      // Subtle height tint so higher meadows feel warm & sunlit while deep seabed dims naturally
-      const elevTint = h < SEA_LEVEL_STEPS ? 0.86 : Math.min(1.05, 0.96 + (h - SEA_LEVEL_STEPS) * 0.009);
+      const elevTint =
+        h < SEA_LEVEL_STEPS
+          ? 0.88
+          : Math.min(1.06, 0.96 + (h - SEA_LEVEL_STEPS) * 0.0025);
 
-      const bevelStrength = 0.14;
-      const bW = hW < h ? -bevelStrength : 0;
-      const bE = hE < h ? bevelStrength : 0;
-      const bN = hN < h ? -bevelStrength : 0;
-      const bS = hS < h ? bevelStrength : 0;
+      // Soft micro-bevel normal hint along terrace edges
+      const bevel = 0.13;
+      const bW = hW < h ? -bevel : 0;
+      const bE = hE < h ? bevel : 0;
+      const bN = hN < h ? -bevel : 0;
+      const bS = hS < h ? bevel : 0;
 
       const vStart = b.positions.length / 3;
-      // v0: NW (x0, z0), v1: SW (x0, z1), v2: SE (x1, z1), v3: NE (x1, z0)
       b.positions.push(
         x0, yTop, z0,
         x0, yTop, z1,
@@ -171,18 +188,17 @@ export function buildChunkTerrainGeometry(world: ChunkedWorld, chunk: IslandChun
         aoNE * elevTint, aoNE * elevTint, aoNE * elevTint
       );
 
-      // Flip quad diagonal to avoid AO interpolation crease
       if (aoNW + aoSE > aoSW + aoNE) {
         b.indices.push(vStart, vStart + 1, vStart + 2, vStart, vStart + 2, vStart + 3);
       } else {
         b.indices.push(vStart + 1, vStart + 2, vStart + 3, vStart + 1, vStart + 3, vStart);
       }
 
-      // 2. EXPOSED SIDE FACES (emitted in 2-step / 1.0-unit bands so pixel texels stay 100% square!)
-      if (h > hS) emitSideColumn(b, x0, z1, x1, z1, 0, 0, 1, h, hS, mat);
-      if (h > hN) emitSideColumn(b, x1, z0, x0, z0, 0, 0, -1, h, hN, mat);
-      if (h > hE) emitSideColumn(b, x1, z1, x1, z0, 1, 0, 0, h, hE, mat);
-      if (h > hW) emitSideColumn(b, x0, z0, x0, z1, -1, 0, 0, h, hW, mat);
+      // Emit exposed side strips (8 vertical micro-steps = 1.0 world unit = full 64px tile height!)
+      if (h > hS) emitSideColumn(b, x0, z1, x1, z1, 0, 0, 1, h, hS, mat, qx);
+      if (h > hN) emitSideColumn(b, x1, z0, x0, z0, 0, 0, -1, h, hN, mat, 3 - qx);
+      if (h > hE) emitSideColumn(b, x1, z1, x1, z0, 1, 0, 0, h, hE, mat, qz);
+      if (h > hW) emitSideColumn(b, x0, z0, x0, z1, -1, 0, 0, h, hW, mat, 3 - qz);
     }
   }
 
@@ -202,8 +218,8 @@ function pushNormalizedNormal(arr: number[], nx: number, ny: number, nz: number)
 }
 
 /**
- * Emits vertical side bands from topStep down to bottomStep in 1.0-unit (2 half-step) tiles,
- * using a 0.5-unit (half-tile V) slice when an odd half-step terrace occurs—keeping square texels everywhere!
+ * Emits vertical side segments in up to 8-step (1.0 world unit) bands so texels remain 100% square
+ * (64 texels per 1.0 world unit horizontally and vertically) while minimizing triangle count!
  */
 function emitSideColumn(
   b: MeshBuilders,
@@ -216,30 +232,32 @@ function emitSideColumn(
   nz: number,
   topStep: number,
   bottomStep: number,
-  mat: SurfaceMaterial
+  mat: SurfaceMaterial,
+  uQuadrant: number
 ): void {
   const totalExposed = topStep - bottomStep;
   let curTop = topStep;
+  const uLeft = uQuadrant * 0.25;
+  const uRight = (uQuadrant + 1) * 0.25;
 
   while (curTop > bottomStep) {
-    const spanSteps = Math.min(2, curTop - bottomStep); // 2 steps = 1.0 unit, 1 step = 0.5 unit half-terrace
-    const curBottom = curTop - spanSteps;
     const depthFromTop = topStep - curTop;
+    // Top grass overhang band spans up to 4 micro-steps (0.5u), deeper rock/soil spans up to 8 steps (1.0u)
+    const maxBand = depthFromTop === 0 && (mat === SurfaceMaterial.Grass || mat === SurfaceMaterial.LushMeadow) ? 4 : 8;
+    const spanSteps = Math.min(maxBand, curTop - bottomStep);
+    const curBottom = curTop - spanSteps;
 
     const tile = selectSideTile(mat, depthFromTop, totalExposed);
-    const vFracBottom = spanSteps === 2 ? 1.0 : 0.5;
-    const uv = getAtlasTileUV(tile, 0.0, vFracBottom);
+    const vFracBottom = spanSteps / 8.0; // 8 micro-steps = 1.0 full 64px tile height!
+    const uv = getAtlasTileUV(tile, 0.0, vFracBottom, uLeft, uRight);
 
     const y1 = stepsToWorldY(curTop);
     const y0 = stepsToWorldY(curBottom);
 
-    // Subtle crease AO at the base where the wall meets the lower terrace
-    const topShade = curTop === topStep ? 0.98 : 0.93;
-    const bottomShade = curBottom === bottomStep ? 0.72 : 0.91;
+    const topShade = curTop === topStep ? 0.99 : 0.94;
+    const bottomShade = curBottom === bottomStep ? 0.75 : 0.91;
 
     const vIdx = b.positions.length / 3;
-    // Counter-clockwise winding when viewed from outside normal (nx, 0, nz):
-    // top-left (ax, y1, az), bottom-left (ax, y0, az), bottom-right (bx, y0, bz), top-right (bx, y1, bz)
     b.positions.push(
       ax, y1, az,
       ax, y0, az,

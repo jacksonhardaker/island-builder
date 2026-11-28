@@ -115,7 +115,7 @@ export class CozyAudioEngine {
     }
 
     const t = this.ctx.currentTime;
-    const idx = Math.max(0, Math.min(PENTATONIC_HZ.length - 1, Math.round(heightSteps - 2)));
+    const idx = Math.max(0, Math.min(PENTATONIC_HZ.length - 1, Math.floor((heightSteps - 14) / 3)));
     const baseFreq = PENTATONIC_HZ[idx];
 
     const osc = this.ctx.createOscillator();

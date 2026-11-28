@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
-export const TILE_PX = 16;
+export const TILE_PX = 64; // 64x64 texels per tile (16x higher area fidelity than 16x16!)
 export const ATLAS_COLS = 8;
 export const ATLAS_ROWS = 4;
-export const ATLAS_WIDTH = TILE_PX * ATLAS_COLS; // 128
-export const ATLAS_HEIGHT = TILE_PX * ATLAS_ROWS; // 64
+export const ATLAS_WIDTH = TILE_PX * ATLAS_COLS; // 512
+export const ATLAS_HEIGHT = TILE_PX * ATLAS_ROWS; // 256
 
 export enum AtlasTile {
   SandTop = 0,
@@ -29,6 +29,7 @@ export enum AtlasTile {
   StoneBoulder = 17,
   LilyPad = 18,
   CottageWindow = 19,
+  TimberBeam = 20,
 }
 
 export interface TileUVRect {
@@ -38,31 +39,61 @@ export interface TileUVRect {
   v1: number;
 }
 
-export function getAtlasTileUV(tile: AtlasTile, vFractionTop = 0, vFractionBottom = 1): TileUVRect {
+/**
+ * Returns UV rect for the full 64x64 tile or a specific sub-slice [uFrac0..uFrac1, vFrac0..vFrac1].
+ * Inset by 0.25 texels to guarantee zero NearestFilter seam bleed.
+ */
+export function getAtlasTileUV(
+  tile: AtlasTile,
+  vFractionTop = 0,
+  vFractionBottom = 1,
+  uFractionLeft = 0,
+  uFractionRight = 1
+): TileUVRect {
   const col = tile % ATLAS_COLS;
   const row = Math.floor(tile / ATLAS_COLS);
-  const padU = 0.28 / ATLAS_WIDTH;
-  const padV = 0.28 / ATLAS_HEIGHT;
+  const padU = 0.22 / ATLAS_WIDTH;
+  const padV = 0.22 / ATLAS_HEIGHT;
 
-  const uMin = (col * TILE_PX) / ATLAS_WIDTH + padU;
-  const uMax = ((col + 1) * TILE_PX) / ATLAS_WIDTH - padU;
+  const tileUMin = (col * TILE_PX) / ATLAS_WIDTH;
+  const tileUSpan = TILE_PX / ATLAS_WIDTH;
+  const tileVMin = (row * TILE_PX) / ATLAS_HEIGHT;
+  const tileVSpan = TILE_PX / ATLAS_HEIGHT;
 
-  // Canvas Y=0 is top; Three.js flipY=false DataTexture Y=0 is top row when mapped directly,
-  // so let's use DataTexture with flipY = false so canvas row 0 maps cleanly to v in [0, 1/ATLAS_ROWS].
-  const rowVTop = (row * TILE_PX) / ATLAS_HEIGHT;
-  const rowVBottom = ((row + 1) * TILE_PX) / ATLAS_HEIGHT;
-  const span = rowVBottom - rowVTop;
-
-  const v0 = rowVTop + span * vFractionTop + padV;
-  const v1 = rowVTop + span * vFractionBottom - padV;
-
-  return { u0: uMin, v0, u1: uMax, v1 };
+  return {
+    u0: tileUMin + tileUSpan * uFractionLeft + padU,
+    u1: tileUMin + tileUSpan * uFractionRight - padU,
+    v0: tileVMin + tileVSpan * vFractionTop + padV,
+    v1: tileVMin + tileVSpan * vFractionBottom - padV,
+  };
 }
 
 function pixelHash(x: number, y: number, seed: number): number {
-  let h = Math.imul(x + 11, 374761393) ^ Math.imul(y + 23, 668265263) ^ Math.imul(seed, 2246822519);
+  // Wrap modulo 64 so 4x4 micro-block quadrants tile seamlessly across world units!
+  const wx = ((x % TILE_PX) + TILE_PX) % TILE_PX;
+  const wy = ((y % TILE_PX) + TILE_PX) % TILE_PX;
+  let h = Math.imul(wx + 17, 374761393) ^ Math.imul(wy + 29, 668265263) ^ Math.imul(seed, 2246822519);
   h = Math.imul(h ^ (h >>> 13), 3266489917);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+
+function tileableNoise(x: number, y: number, period: number, seed: number): number {
+  const gx = (x / TILE_PX) * period;
+  const gy = (y / TILE_PX) * period;
+  const ix = Math.floor(gx);
+  const iy = Math.floor(gy);
+  const fx = gx - ix;
+  const fy = gy - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+
+  const wrap = (v: number) => ((v % period) + period) % period;
+  const a = pixelHash(wrap(ix), wrap(iy), seed);
+  const b = pixelHash(wrap(ix + 1), wrap(iy), seed);
+  const c = pixelHash(wrap(ix), wrap(iy + 1), seed);
+  const d = pixelHash(wrap(ix + 1), wrap(iy + 1), seed);
+
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -71,156 +102,284 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
+function mixRgb(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * t),
+    Math.round(a[1] + (b[1] - a[1]) * t),
+    Math.round(a[2] + (b[2] - a[2]) * t),
+  ];
+}
+
 export function createPixelAtlasTexture(): THREE.DataTexture {
   const data = new Uint8Array(ATLAS_WIDTH * ATLAS_HEIGHT * 4);
 
-  const setPx = (tile: AtlasTile, lx: number, ly: number, hex: string, jitter = 0) => {
+  const setRgb = (tile: AtlasTile, lx: number, ly: number, rgb: [number, number, number], jitter = 0) => {
+    if (lx < 0 || lx >= TILE_PX || ly < 0 || ly >= TILE_PX) return;
     const col = tile % ATLAS_COLS;
     const row = Math.floor(tile / ATLAS_COLS);
     const gx = col * TILE_PX + lx;
     const gy = row * TILE_PX + ly;
     const idx = (gy * ATLAS_WIDTH + gx) * 4;
-    const [r, g, b] = hexToRgb(hex);
-    const delta = jitter !== 0 ? Math.round((pixelHash(lx, ly, tile * 31 + 7) - 0.5) * 2 * jitter) : 0;
-    data[idx] = Math.max(0, Math.min(255, r + delta));
-    data[idx + 1] = Math.max(0, Math.min(255, g + delta));
-    data[idx + 2] = Math.max(0, Math.min(255, b + delta));
+    const delta = jitter !== 0 ? Math.round((pixelHash(lx, ly, tile * 37 + 11) - 0.5) * 2 * jitter) : 0;
+    data[idx] = Math.max(0, Math.min(255, rgb[0] + delta));
+    data[idx + 1] = Math.max(0, Math.min(255, rgb[1] + delta));
+    data[idx + 2] = Math.max(0, Math.min(255, rgb[2] + delta));
     data[idx + 3] = 255;
   };
 
-  const fillTile = (tile: AtlasTile, palette: string[], weights: number[], jitter = 5) => {
+  const setHex = (tile: AtlasTile, lx: number, ly: number, hex: string, jitter = 0) => {
+    setRgb(tile, lx, ly, hexToRgb(hex), jitter);
+  };
+
+  // 0 & 1: High-res wind-rippled sunlit sand & damp shoreline sand with tiny shells
+  const sandLight = hexToRgb('#fbf0c9');
+  const sandMid = hexToRgb('#f3df9e');
+  const sandWarm = hexToRgb('#e7cc82');
+  const wetLight = hexToRgb('#ecd391');
+  const wetDark = hexToRgb('#d7b76e');
+
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const ripple = Math.sin(((x + y * 0.5) / TILE_PX) * Math.PI * 8 + tileableNoise(x, y, 8, 12) * 2.2) * 0.5 + 0.5;
+      const fine = tileableNoise(x, y, 16, 19);
+      const t = ripple * 0.55 + fine * 0.45;
+      const sCol = t > 0.62 ? mixRgb(sandMid, sandLight, (t - 0.62) / 0.38) : mixRgb(sandWarm, sandMid, t / 0.62);
+      setRgb(AtlasTile.SandTop, x, y, sCol, 3);
+
+      const wCol = mixRgb(wetDark, wetLight, t);
+      setRgb(AtlasTile.WetSandTop, x, y, wCol, 3);
+
+      if (pixelHash(x, y, 901) > 0.993) {
+        setHex(AtlasTile.SandTop, x, y, '#fffdf5', 0);
+        setHex(AtlasTile.SandTop, (x + 1) % TILE_PX, y, '#f5d5c8', 0);
+      }
+    }
+  }
+
+  // 2 & 4: High-res lush clover grass & wildflower meadow (64x64)
+  const grassDark = hexToRgb('#59a83b');
+  const grassMid = hexToRgb('#72c24e');
+  const grassBright = hexToRgb('#8ad863');
+  const meadowDark = hexToRgb('#4f9e36');
+  const meadowMid = hexToRgb('#67b947');
+  const meadowBright = hexToRgb('#7fd15b');
+
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const patch = tileableNoise(x, y, 8, 41);
+      const blade = pixelHash(x, Math.floor(y / 2), 43);
+      const t = patch * 0.65 + blade * 0.35;
+      const gCol = t > 0.58 ? mixRgb(grassMid, grassBright, (t - 0.58) / 0.42) : mixRgb(grassDark, grassMid, t / 0.58);
+      setRgb(AtlasTile.GrassTop, x, y, gCol, 3);
+
+      const mCol = t > 0.58 ? mixRgb(meadowMid, meadowBright, (t - 0.58) / 0.42) : mixRgb(meadowDark, meadowMid, t / 0.58);
+      setRgb(AtlasTile.MeadowTop, x, y, mCol, 3);
+    }
+  }
+
+  // Paint crisp multi-pixel wildflowers onto MeadowTop (petals + center!)
+  const flowers: Array<[number, number, string, string]> = [
+    [9, 11, '#ffffff', '#ffd54f'],
+    [26, 8, '#ff8a80', '#fff59d'],
+    [47, 14, '#fff176', '#f57f17'],
+    [15, 31, '#80d8ff', '#fff9c4'],
+    [36, 28, '#ffffff', '#ffd54f'],
+    [54, 37, '#ffab91', '#fff59d'],
+    [8, 51, '#fff176', '#fbc02d'],
+    [29, 49, '#f48fb1', '#fff9c4'],
+    [46, 55, '#ffffff', '#ffd54f'],
+  ];
+  for (const [fx, fy, petal, center] of flowers) {
+    setHex(AtlasTile.MeadowTop, fx, fy, center, 0);
+    setHex(AtlasTile.MeadowTop, fx - 1, fy, petal, 0);
+    setHex(AtlasTile.MeadowTop, fx + 1, fy, petal, 0);
+    setHex(AtlasTile.MeadowTop, fx, fy - 1, petal, 0);
+    setHex(AtlasTile.MeadowTop, fx, fy + 1, petal, 0);
+  }
+
+  // 3 & 5: High-res GrassSide (organic pixel grass blades overhanging pebbled terracotta earth) & SoilSide
+  const soilDark = hexToRgb('#784d31');
+  const soilMid = hexToRgb('#946240');
+  const soilLight = hexToRgb('#ab7652');
+
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const nSoil = tileableNoise(x, y, 12, 67);
+      const pebble = tileableNoise(x, y, 24, 71);
+      const sCol = pebble > 0.78 ? soilLight : mixRgb(soilDark, soilMid, nSoil);
+      setRgb(AtlasTile.SoilSide, x, y, sCol, 4);
+
+      const overhang =
+        6 +
+        Math.round(tileableNoise(x, 0, 12, 83) * 4) +
+        (pixelHash(x, 1, 89) > 0.65 ? 2 : 0);
+      if (y < overhang) {
+        const bladeShade = y >= overhang - 2 ? grassDark : pixelHash(x, y, 93) > 0.55 ? grassBright : grassMid;
+        setRgb(AtlasTile.GrassSide, x, y, bladeShade, 3);
+      } else if (y === overhang) {
+        setHex(AtlasTile.GrassSide, x, y, '#633e26', 3);
+      } else {
+        setRgb(AtlasTile.GrassSide, x, y, sCol, 4);
+      }
+    }
+  }
+
+  // 6 & 7: High-res Limestone CliffTop & Stratified CliffSide
+  const rockDark = hexToRgb('#737d82');
+  const rockLight = hexToRgb('#adb6ba');
+
+  for (let y = 0; y < TILE_PX; y++) {
+    const strata = Math.sin((y / TILE_PX) * Math.PI * 10) * 0.5 + 0.5;
+    const seamLine = y % 11 === 0 || y % 17 === 0;
+    for (let x = 0; x < TILE_PX; x++) {
+      const rTop = tileableNoise(x, y, 12, 105);
+      setRgb(AtlasTile.CliffTop, x, y, mixRgb(rockDark, rockLight, rTop), 3);
+
+      const crack = tileableNoise(x, y * 0.5, 16, 113);
+      const baseRock = seamLine
+        ? rockDark
+        : mixRgb(rockDark, rockLight, strata * 0.55 + crack * 0.45);
+      setRgb(AtlasTile.CliffSide, x, y, baseRock, 3);
+    }
+  }
+
+  // 8: Mossy PondBed pebbles
+  const pondA = hexToRgb('#5a7d66');
+  const pondB = hexToRgb('#7ea184');
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const p = tileableNoise(x, y, 16, 131);
+      setRgb(AtlasTile.PondBed, x, y, mixRgb(pondA, pondB, p), 4);
+    }
+  }
+
+  // 9: Rounded Cobblestone Path
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const rowShift = Math.floor(y / 8) % 2 === 0 ? 0 : 5;
+      const mortar = y % 8 === 0 || (x + rowShift) % 10 === 0;
+      if (mortar) {
+        setHex(AtlasTile.CobbleTop, x, y, '#7f8576', 3);
+      } else {
+        const stoneTone = pixelHash(Math.floor((x + rowShift) / 10), Math.floor(y / 8), 149);
+        setRgb(
+          AtlasTile.CobbleTop,
+          x,
+          y,
+          mixRgb(hexToRgb('#9e988e'), hexToRgb('#c9c3b8'), stoneTone),
+          3
+        );
+      }
+    }
+  }
+
+  // 10: Warm Cedar Wood Planks
+  for (let y = 0; y < TILE_PX; y++) {
+    const seam = y % 8 === 0;
+    for (let x = 0; x < TILE_PX; x++) {
+      const grain = tileableNoise(x * 0.4, y, 16, 163);
+      setRgb(
+        AtlasTile.WoodDeck,
+        x,
+        y,
+        seam ? hexToRgb('#6e462a') : mixRgb(hexToRgb('#a36d43'), hexToRgb('#c4895a'), grain),
+        3
+      );
+    }
+  }
+
+  // 11, 12, 13: Crisp 64x64 Voxel Leaf Clusters (Oak, Palm, Pine)
+  const paintFoliage = (tile: AtlasTile, dark: string, mid: string, light: string, seed: number) => {
+    const cD = hexToRgb(dark);
+    const cM = hexToRgb(mid);
+    const cL = hexToRgb(light);
     for (let y = 0; y < TILE_PX; y++) {
       for (let x = 0; x < TILE_PX; x++) {
-        const r = pixelHash(x, y, tile * 97 + 13);
-        let acc = 0;
-        let chosen = palette[0];
-        for (let i = 0; i < palette.length; i++) {
-          acc += weights[i];
-          if (r <= acc) {
-            chosen = palette[i];
-            break;
-          }
-        }
-        setPx(tile, x, y, chosen, jitter);
+        const cluster = tileableNoise(x, y, 14, seed);
+        const crisp = pixelHash(Math.floor(x / 2), Math.floor(y / 2), seed + 5);
+        const v = cluster * 0.65 + crisp * 0.35;
+        setRgb(tile, x, y, v > 0.6 ? mixRgb(cM, cL, (v - 0.6) / 0.4) : mixRgb(cD, cM, v / 0.6), 3);
       }
     }
   };
+  paintFoliage(AtlasTile.FoliageOak, '#3d8f2c', '#5cb844', '#80d862', 201);
+  paintFoliage(AtlasTile.FoliagePalm, '#499c26', '#6ec943', '#96e667', 211);
+  paintFoliage(AtlasTile.FoliagePine, '#265e30', '#398546', '#53a660', 223);
 
-  // 0: Warm sunlit cream-gold beach sand
-  fillTile(AtlasTile.SandTop, ['#faeab4', '#f4df9d', '#fff2c6', '#ebd188'], [0.55, 0.25, 0.15, 0.05], 3);
-  // 1: Sunlit damp shoreline sand
-  fillTile(AtlasTile.WetSandTop, ['#eed592', '#e5ca82', '#f5dfa2', '#daba70'], [0.55, 0.25, 0.14, 0.06], 3);
-  // 2: Cozy grass top
-  fillTile(AtlasTile.GrassTop, ['#7bc954', '#6ebc48', '#89d662', '#61ad3d'], [0.52, 0.26, 0.15, 0.07], 4);
-
-  // 3: Blocky grass overhang over warm terracotta-earth
+  // 14 & 19 & 20: Cream Plaster Cottage Wall, Framed Glowing Window, and Timber Beam
   for (let y = 0; y < TILE_PX; y++) {
     for (let x = 0; x < TILE_PX; x++) {
-      const overhangDepth = 3 + (pixelHash(x, 0, 501) > 0.52 ? 1 : 0) + (pixelHash(x, 1, 709) > 0.8 ? 1 : 0);
-      if (y < overhangDepth) {
-        const shade = y === overhangDepth - 1 ? '#5aa638' : pixelHash(x, y, 33) > 0.6 ? '#85d35e' : '#73c14d';
-        setPx(AtlasTile.GrassSide, x, y, shade, 3);
-      } else if (y === overhangDepth) {
-        setPx(AtlasTile.GrassSide, x, y, '#7f5539', 4); // subtle lip shadow
+      const plaster = mixRgb(hexToRgb('#efe3ca'), hexToRgb('#faf2e1'), tileableNoise(x, y, 10, 241));
+      const frame = x < 5 || x >= 59 || y < 5 || y >= 59;
+      setRgb(AtlasTile.CottageWall, x, y, frame ? hexToRgb('#784e30') : plaster, 2);
+      setRgb(AtlasTile.TimberBeam, x, y, mixRgb(hexToRgb('#6b4428'), hexToRgb('#855736'), tileableNoise(x, y, 12, 251)), 2);
+
+      // Detailed 4-pane glowing window with shutters & flower sill
+      const inWindowOuter = x >= 16 && x <= 47 && y >= 14 && y <= 45;
+      const mullion = (x >= 30 && x <= 33) || (y >= 28 && y <= 31);
+      const borderFrame =
+        inWindowOuter && (x <= 19 || x >= 44 || y <= 17 || y >= 42 || mullion);
+      const flowerBox = x >= 14 && x <= 49 && y >= 46 && y <= 52;
+
+      if (flowerBox) {
+        const flower = y <= 48 && pixelHash(x, y, 263) > 0.55;
+        setHex(AtlasTile.CottageWindow, x, y, flower ? '#ff7961' : '#559e38', 3);
+      } else if (borderFrame) {
+        setHex(AtlasTile.CottageWindow, x, y, '#694226', 2);
+      } else if (inWindowOuter) {
+        const glow = mixRgb(hexToRgb('#ffd56b'), hexToRgb('#fff0b3'), (64 - y) / 64);
+        setRgb(AtlasTile.CottageWindow, x, y, glow, 2);
       } else {
-        const dirt = pixelHash(x, y, 88) > 0.78 ? '#a87651' : pixelHash(x, y, 91) > 0.22 ? '#966542' : '#855737';
-        setPx(AtlasTile.GrassSide, x, y, dirt, 4);
+        setRgb(AtlasTile.CottageWindow, x, y, frame ? hexToRgb('#784e30') : plaster, 2);
       }
     }
   }
 
-  // 4: Lush wildflower meadow
-  fillTile(AtlasTile.MeadowTop, ['#65bd49', '#58ae3e', '#76cc58'], [0.55, 0.28, 0.17], 3);
-  const flowerSpots: Array<[number, number, string]> = [
-    [3, 4, '#fff176'],
-    [4, 4, '#ffd54f'],
-    [11, 3, '#ff8a80'],
-    [7, 10, '#ffffff'],
-    [8, 10, '#fff59d'],
-    [13, 12, '#80d8ff'],
-    [2, 13, '#ffab91'],
-  ];
-  for (const [fx, fy, col] of flowerSpots) {
-    setPx(AtlasTile.MeadowTop, fx, fy, col, 0);
-  }
-
-  // 5: Warm earthy soil side
-  fillTile(AtlasTile.SoilSide, ['#966542', '#875838', '#a6744f', '#784c2f'], [0.5, 0.25, 0.17, 0.08], 4);
-
-  // 6: Limestone cliff top
-  fillTile(AtlasTile.CliffTop, ['#9ea6a9', '#8f989c', '#adb5b8', '#7f888c'], [0.5, 0.25, 0.18, 0.07], 4);
-
-  // 7: Stratified blocky cliff side
+  // 15: Scalloped Terracotta Roof Shingles
   for (let y = 0; y < TILE_PX; y++) {
-    const strataBand = y % 5 === 0 ? '#798287' : y % 3 === 0 ? '#99a2a6' : '#8b9499';
+    const course = Math.floor(y / 8);
+    const localY = y % 8;
+    const shift = (course % 2) * 5;
     for (let x = 0; x < TILE_PX; x++) {
-      const crack = pixelHash(x, Math.floor(y / 2), 404) > 0.88 ? '#70797e' : strataBand;
-      setPx(AtlasTile.CliffSide, x, y, crack, 4);
+      const localX = (x + shift) % 10;
+      const shadowLip = localY === 0 || (localY === 1 && (localX === 0 || localX === 9));
+      const verticalGroove = localX === 0;
+      const baseHex = shadowLip ? '#9e412c' : verticalGroove ? '#b54f38' : '#db6d51';
+      setHex(AtlasTile.RoofTerracotta, x, y, baseHex, 4);
     }
   }
 
-  // 8: Mossy pond bed
-  fillTile(AtlasTile.PondBed, ['#6d8c74', '#5c7c65', '#7e9b82', '#8ca47e'], [0.45, 0.28, 0.17, 0.1], 5);
-
-  // 9: Cobblestone path
-  fillTile(AtlasTile.CobbleTop, ['#b8b2a6', '#a39d91', '#cbc5b9', '#8d877c'], [0.4, 0.3, 0.2, 0.1], 4);
-
-  // 10: Cedar wood deck
+  // 16: Segmented Tree Bark
   for (let y = 0; y < TILE_PX; y++) {
-    const seam = y % 4 === 0;
     for (let x = 0; x < TILE_PX; x++) {
-      setPx(AtlasTile.WoodDeck, x, y, seam ? '#7d5233' : '#b57c50', seam ? 2 : 5);
+      const groove = (x + Math.round(tileableNoise(x, y, 8, 281) * 3)) % 7 === 0;
+      setHex(AtlasTile.TrunkBark, x, y, groove ? '#664127' : '#8a5b3a', 4);
     }
   }
 
-  // 11, 12, 13: Crisp voxel tree foliage
-  fillTile(AtlasTile.FoliageOak, ['#5eb846', '#4ea338', '#74cc59', '#418f2d'], [0.42, 0.28, 0.2, 0.1], 4);
-  fillTile(AtlasTile.FoliagePalm, ['#76cc46', '#61b535', '#8cde59', '#4f9e28'], [0.45, 0.28, 0.19, 0.08], 4);
-  fillTile(AtlasTile.FoliagePine, ['#3d8a49', '#31753c', '#4ca159', '#276130'], [0.45, 0.28, 0.18, 0.09], 4);
-
-  // 14: Cozy cream plaster & timber cottage wall
+  // 17: Moss-kissed Coastal Stone Boulder
   for (let y = 0; y < TILE_PX; y++) {
     for (let x = 0; x < TILE_PX; x++) {
-      const border = x <= 1 || x >= 14 || y <= 1 || y >= 14;
-      setPx(AtlasTile.CottageWall, x, y, border ? '#7d5335' : '#f5ebd6', border ? 3 : 3);
+      const m = tileableNoise(x, y, 10, 293);
+      setRgb(
+        AtlasTile.StoneBoulder,
+        x,
+        y,
+        m > 0.72 ? hexToRgb('#6d9458') : mixRgb(hexToRgb('#7d868a'), hexToRgb('#a6afb3'), m),
+        3
+      );
     }
   }
 
-  // 15: Terracotta roof shingles
-  for (let y = 0; y < TILE_PX; y++) {
-    const rowDark = y % 3 === 0;
-    for (let x = 0; x < TILE_PX; x++) {
-      setPx(AtlasTile.RoofTerracotta, x, y, rowDark ? '#b8533c' : '#d96b4f', 4);
-    }
-  }
-
-  // 16: Tree trunk bark
+  // 18: Detailed Pond Lily Pad with pink lotus
   for (let y = 0; y < TILE_PX; y++) {
     for (let x = 0; x < TILE_PX; x++) {
-      setPx(AtlasTile.TrunkBark, x, y, x % 3 === 0 ? '#734b2f' : '#8c5d3c', 4);
-    }
-  }
-
-  // 17: Coastal stone boulder
-  fillTile(AtlasTile.StoneBoulder, ['#939b9e', '#828a8d', '#a5adaf', '#728c69'], [0.45, 0.28, 0.19, 0.08], 4);
-
-  // 18: Lily pad
-  fillTile(AtlasTile.LilyPad, ['#57b552', '#489e43', '#6bc965'], [0.55, 0.28, 0.17], 3);
-  setPx(AtlasTile.LilyPad, 7, 7, '#ff9eb5', 0);
-  setPx(AtlasTile.LilyPad, 8, 7, '#ffc2d1', 0);
-
-  // 19: Warm cottage window
-  for (let y = 0; y < TILE_PX; y++) {
-    for (let x = 0; x < TILE_PX; x++) {
-      const inPane = x >= 4 && x <= 11 && y >= 4 && y <= 11;
-      const frame = (x === 3 || x === 12 || x === 7 || x === 8) && y >= 3 && y <= 12 ||
-                    (y === 3 || y === 12 || y === 7 || y === 8) && x >= 3 && x <= 12;
-      if (frame) {
-        setPx(AtlasTile.CottageWindow, x, y, '#6e472b', 2);
-      } else if (inPane) {
-        setPx(AtlasTile.CottageWindow, x, y, '#ffe082', 3);
+      const d = Math.hypot(x - 32, y - 32);
+      if (d < 8) {
+        setHex(AtlasTile.LilyPad, x, y, d < 3 ? '#ffe082' : '#ff9eb5', 2);
       } else {
-        setPx(AtlasTile.CottageWindow, x, y, '#f5ebd6', 3);
+        const vein = Math.abs(x - 32) <= 1 || Math.abs(y - 32) <= 1;
+        setHex(AtlasTile.LilyPad, x, y, vein ? '#469641' : '#5ec258', 3);
       }
     }
   }

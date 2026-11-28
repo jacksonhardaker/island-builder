@@ -16,7 +16,11 @@ export class ChunkedWorld {
   public playableHalfExtent: number;
   public versionCounter = 0;
 
-  constructor(playableHalfExtent = 16) {
+  /**
+   * Default playableHalfExtent = 64 cells -> 128x128 fine 0.25u blocks (= 32x32 world units).
+   * Expandable up to 128 cells -> 256x256 fine blocks (= 64x64 world units) or multi-island chunks!
+   */
+  constructor(playableHalfExtent = 64) {
     this.playableHalfExtent = playableHalfExtent;
     this.ensurePlayableChunksAllocated();
   }
@@ -69,11 +73,10 @@ export class ChunkedWorld {
 
   public ensurePlayableChunksAllocated(): void {
     const b = this.getPlayableBounds();
-    // Allocate 1 extra ring of ocean floor chunks so shoreline meshes and terrain data textures blend seamlessly
-    const minCx = Math.floor((b.minX - 4) / CHUNK_SIZE);
-    const maxCx = Math.floor((b.maxX + 4) / CHUNK_SIZE);
-    const minCz = Math.floor((b.minZ - 4) / CHUNK_SIZE);
-    const maxCz = Math.floor((b.maxZ + 4) / CHUNK_SIZE);
+    const minCx = Math.floor(b.minX / CHUNK_SIZE);
+    const maxCx = Math.floor(b.maxX / CHUNK_SIZE);
+    const minCz = Math.floor(b.minZ / CHUNK_SIZE);
+    const maxCz = Math.floor(b.maxZ / CHUNK_SIZE);
 
     for (let cz = minCz; cz <= maxCz; cz++) {
       for (let cx = minCx; cx <= maxCx; cx++) {
@@ -164,7 +167,6 @@ export class ChunkedWorld {
     if (changed) {
       chunk.dirty = true;
       this.versionCounter++;
-      // Mark neighboring chunks dirty on border edits so cross-chunk faces & AO stay seamless
       if (lx === 0) this.markChunkDirty(cx - 1, cz);
       if (lx === CHUNK_SIZE - 1) this.markChunkDirty(cx + 1, cz);
       if (lz === 0) this.markChunkDirty(cx, cz - 1);
@@ -201,6 +203,17 @@ export class ChunkedWorld {
       this.versionCounter++;
     }
     return existing;
+  }
+
+  public removeEntitiesInRadius(centerWx: number, centerWz: number, radiusCells: number): void {
+    const rSq = radiusCells * radiusCells;
+    for (let dz = -radiusCells; dz <= radiusCells; dz++) {
+      for (let dx = -radiusCells; dx <= radiusCells; dx++) {
+        if (dx * dx + dz * dz <= rSq) {
+          this.removeEntityAt(centerWx + dx, centerWz + dz);
+        }
+      }
+    }
   }
 
   public getAllEntities(): PlacedEntity[] {
@@ -240,7 +253,7 @@ export class ChunkedWorld {
   public toJSON(): SerializedWorld {
     const chunks = Array.from(this.chunks.values()).map((c) => c.toJSON());
     return {
-      version: 1,
+      version: 2,
       playableHalfExtent: this.playableHalfExtent,
       chunks,
     };
