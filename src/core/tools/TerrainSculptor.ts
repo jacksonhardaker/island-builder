@@ -306,35 +306,255 @@ export class TerrainBrushSession {
   }
 
   private applyPondBowlAndFill(centerX: number, centerZ: number, radius: number): boolean {
-    let changed = false;
-    const rFloat = radius + 0.5;
+    const playableLimit = this.world.playableHalfExtent - 2;
+    if (Math.abs(centerX) > playableLimit || Math.abs(centerZ) > playableLimit) {
+      return false;
+    }
+
     const centerH = this.world.getHeight(centerX, centerZ);
+    const centerW = this.world.getWaterLevel(centerX, centerZ);
 
-    for (let dz = -radius; dz <= radius; dz++) {
-      for (let dx = -radius; dx <= radius; dx++) {
-        const dist = Math.hypot(dx, dz);
-        if (dist > rFloat) continue;
-        const wx = centerX + dx;
-        const wz = centerZ + dz;
-        if (!this.world.isWithinPlayableBounds(wx, wz)) continue;
+    // Guard against clicking out in open ocean far from dry land
+    if (centerH < SEA_LEVEL_STEPS && centerW <= SEA_LEVEL_STEPS) {
+      if (centerH < SEA_LEVEL_STEPS - 4) {
+        return false;
+      }
+      let landSamples = 0;
+      let totalSamples = 0;
+      const checkR = Math.min(radius + 2, 8);
+      for (let dz = -checkR; dz <= checkR; dz += 2) {
+        for (let dx = -checkR; dx <= checkR; dx += 2) {
+          totalSamples++;
+          if (this.world.getHeight(centerX + dx, centerZ + dz) >= SEA_LEVEL_STEPS) {
+            landSamples++;
+          }
+        }
+      }
+      if (landSamples < totalSamples * 0.35) {
+        return false;
+      }
+    }
 
-        const h = this.world.getHeight(wx, wz);
-        const bowlFactor = Math.cos((dist / rFloat) * (Math.PI * 0.5));
-        const carveSteps = Math.max(1, Math.round(bowlFactor * 3.2));
+    const bowlRadius = Math.max(2.1, radius - 1.0);
 
-        if (h >= SEA_LEVEL_STEPS - 2 && h >= centerH - 2) {
-          const nextH = Math.max(SEA_LEVEL_STEPS - 4, h - carveSteps);
-          if (nextH !== h) {
+    // If used inside an enclosed coastal pit/cove already at sea level, carve a sea-level pond bed
+    if (centerH < SEA_LEVEL_STEPS && centerW === SEA_LEVEL_STEPS) {
+      let coveChanged = false;
+      const rCeilCove = Math.ceil(bowlRadius);
+      for (let dz = -rCeilCove; dz <= rCeilCove; dz++) {
+        for (let dx = -rCeilCove; dx <= rCeilCove; dx++) {
+          const dist = Math.hypot(dx, dz);
+          if (dist > bowlRadius) continue;
+          const wx = centerX + dx;
+          const wz = centerZ + dz;
+          if (Math.abs(wx) > playableLimit || Math.abs(wz) > playableLimit) continue;
+
+          const h = this.world.getHeight(wx, wz);
+          if (h > SEA_LEVEL_STEPS + 2) continue;
+          const bowlFactor = Math.cos((dist / bowlRadius) * (Math.PI * 0.5));
+          const targetDepth = Math.max(2, Math.round(bowlFactor * 4));
+          const nextH = Math.min(h, SEA_LEVEL_STEPS - targetDepth);
+          const curMat = this.world.getMaterial(wx, wz);
+          const curW = this.world.getWaterLevel(wx, wz);
+
+          if (nextH !== h || curMat !== SurfaceMaterial.PondBed || curW !== SEA_LEVEL_STEPS) {
             this.recorder.recordBefore(wx, wz);
-            if (this.world.getEntityAt(wx, wz)) {
+            const ent = this.world.getEntityAt(wx, wz);
+            if (ent && ent.prefabId !== 'lily_pad' && ent.prefabId !== 'wood_bridge' && ent.prefabId !== 'rowboat') {
               this.recorder.recordEntityBefore(wx, wz);
               this.world.removeEntityAt(wx, wz);
             }
             this.world.setCell(wx, wz, {
               height: nextH,
-              material: nextH < SEA_LEVEL_STEPS ? SurfaceMaterial.Sand : SurfaceMaterial.PondBed,
+              waterLevel: SEA_LEVEL_STEPS,
+              material: SurfaceMaterial.PondBed,
+            });
+            coveChanged = true;
+          }
+        }
+      }
+      return coveChanged;
+    }
+
+    // Scan neighborhood for an adjacent perched pond to seamlessly expand, plus perimeter elevation
+    let adjacentPondLevel = 0;
+    let minRimSurface = MAX_HEIGHT_STEPS;
+    const scanR = Math.ceil(bowlRadius + 2);
+
+    for (let dz = -scanR; dz <= scanR; dz++) {
+      for (let dx = -scanR; dx <= scanR; dx++) {
+        const dist = Math.hypot(dx, dz);
+        if (dist > bowlRadius + 1.6) continue;
+        const wx = centerX + dx;
+        const wz = centerZ + dz;
+        if (!this.world.isWithinPlayableBounds(wx, wz)) continue;
+
+        const h = this.world.getHeight(wx, wz);
+        const w = this.world.getWaterLevel(wx, wz);
+        if (w > SEA_LEVEL_STEPS && w > h && w > adjacentPondLevel) {
+          adjacentPondLevel = w;
+        }
+        if (dist > bowlRadius) {
+          const surf = w > SEA_LEVEL_STEPS && w > h ? w : h;
+          if (surf < minRimSurface) {
+            minRimSurface = surf;
+          }
+        }
+      }
+    }
+
+    if (minRimSurface === MAX_HEIGHT_STEPS) {
+      minRimSurface = Math.max(SEA_LEVEL_STEPS, centerH);
+    }
+
+    const centerSurf = Math.max(centerH, centerW);
+    let targetWaterLevel: number;
+    if (adjacentPondLevel > SEA_LEVEL_STEPS && minRimSurface >= adjacentPondLevel - 6) {
+      targetWaterLevel = adjacentPondLevel;
+    } else {
+      targetWaterLevel = Math.max(
+        SEA_LEVEL_STEPS + 1,
+        Math.min(MAX_HEIGHT_STEPS - 2, Math.min(centerSurf, minRimSurface + 2))
+      );
+    }
+
+    // Collect interior bowl cells while preserving a 1-cell weir next to any strictly higher pond
+    const bowlSet = new Set<string>();
+    const bowlCells: Array<{ wx: number; wz: number; dist: number }> = [];
+    const rCeil = Math.ceil(bowlRadius);
+
+    for (let dz = -rCeil; dz <= rCeil; dz++) {
+      for (let dx = -rCeil; dx <= rCeil; dx++) {
+        const dist = Math.hypot(dx, dz);
+        if (dist > bowlRadius) continue;
+        const wx = centerX + dx;
+        const wz = centerZ + dz;
+        if (Math.abs(wx) > playableLimit || Math.abs(wz) > playableLimit) continue;
+
+        const h = this.world.getHeight(wx, wz);
+        const w = this.world.getWaterLevel(wx, wz);
+
+        if (w > targetWaterLevel && w > h) continue;
+        let touchesHigherPond = false;
+        for (let nzOff = -1; nzOff <= 1 && !touchesHigherPond; nzOff++) {
+          for (let nxOff = -1; nxOff <= 1 && !touchesHigherPond; nxOff++) {
+            if (nxOff === 0 && nzOff === 0) continue;
+            const nh = this.world.getHeight(wx + nxOff, wz + nzOff);
+            const nw = this.world.getWaterLevel(wx + nxOff, wz + nzOff);
+            if (nw > targetWaterLevel && nw > nh) {
+              touchesHigherPond = true;
+            }
+          }
+        }
+        if (touchesHigherPond) continue;
+
+        if (dist > 1.6 && h > Math.max(centerSurf + 4, targetWaterLevel + 6)) continue;
+
+        bowlSet.add(`${wx},${wz}`);
+        bowlCells.push({ wx, wz, dist });
+      }
+    }
+
+    if (bowlCells.length === 0) {
+      return false;
+    }
+
+    let changed = false;
+
+    // 1. Carve smooth pond bed interior and fill to targetWaterLevel
+    for (const { wx, wz, dist } of bowlCells) {
+      const curH = this.world.getHeight(wx, wz);
+      const curW = this.world.getWaterLevel(wx, wz);
+      const curMat = this.world.getMaterial(wx, wz);
+
+      const bowlFactor = Math.cos((dist / bowlRadius) * (Math.PI * 0.5));
+      const depthSteps = Math.max(1, Math.round(1 + bowlFactor * 3.2));
+      const targetBedH = Math.max(MIN_HEIGHT_STEPS + 2, targetWaterLevel - depthSteps);
+      const nextH = Math.min(curH, targetBedH);
+
+      if (nextH !== curH || curW !== targetWaterLevel || curMat !== SurfaceMaterial.PondBed) {
+        this.recorder.recordBefore(wx, wz);
+        const ent = this.world.getEntityAt(wx, wz);
+        if (ent && ent.prefabId !== 'lily_pad' && ent.prefabId !== 'wood_bridge' && ent.prefabId !== 'rowboat') {
+          this.recorder.recordEntityBefore(wx, wz);
+          this.world.removeEntityAt(wx, wz);
+        }
+        this.world.setCell(wx, wz, {
+          height: nextH,
+          waterLevel: targetWaterLevel,
+          material: SurfaceMaterial.PondBed,
+        });
+        changed = true;
+      }
+    }
+
+    // 2. Tuck up any lower downhill rim neighbors so sloped hillsides naturally cradle the pond
+    const rimHandled = new Set<string>();
+    const outerSkirtCandidates: Array<[number, number]> = [];
+
+    for (const { wx, wz } of bowlCells) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          const nx = wx + dx;
+          const nz = wz + dz;
+          const nKey = `${nx},${nz}`;
+          if (bowlSet.has(nKey) || rimHandled.has(nKey)) continue;
+          rimHandled.add(nKey);
+          if (!this.world.isWithinPlayableBounds(nx, nz)) continue;
+
+          const nh = this.world.getHeight(nx, nz);
+          const nw = this.world.getWaterLevel(nx, nz);
+
+          if (nw === targetWaterLevel && nh < targetWaterLevel) continue;
+
+          if (nh < targetWaterLevel) {
+            this.recorder.recordBefore(nx, nz);
+            const ent = this.world.getEntityAt(nx, nz);
+            if (ent && (ent.prefabId === 'lily_pad' || ent.prefabId === 'rowboat' || ent.prefabId === 'wood_bridge')) {
+              this.recorder.recordEntityBefore(nx, nz);
+              this.world.removeEntityAt(nx, nz);
+            }
+            this.world.setCell(nx, nz, {
+              height: targetWaterLevel,
+              waterLevel: 0,
+              material: this.pickNaturalMaterial(nx, nz, targetWaterLevel),
             });
             changed = true;
+            outerSkirtCandidates.push([nx, nz]);
+          }
+        }
+      }
+    }
+
+    // 3. Soft 1-cell outer feather where a downhill bank rose >= 2 micro-steps
+    for (const [rx, rz] of outerSkirtCandidates) {
+      for (const [dx, dz] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const sx = rx + dx;
+        const sz = rz + dz;
+        const sKey = `${sx},${sz}`;
+        if (bowlSet.has(sKey) || rimHandled.has(sKey)) continue;
+        if (!this.world.isWithinPlayableBounds(sx, sz)) continue;
+
+        const sh = this.world.getHeight(sx, sz);
+        const sw = this.world.getWaterLevel(sx, sz);
+        if (sw > SEA_LEVEL_STEPS && sw > sh) continue;
+
+        if (targetWaterLevel - sh >= 2) {
+          const featheredH = Math.max(sh, targetWaterLevel - 1);
+          if (featheredH > sh && featheredH >= SEA_LEVEL_STEPS) {
+            rimHandled.add(sKey);
+            this.recorder.recordBefore(sx, sz);
+            this.world.setCell(sx, sz, {
+              height: featheredH,
+              waterLevel: 0,
+              material: this.pickNaturalMaterial(sx, sz, featheredH),
+            });
           }
         }
       }

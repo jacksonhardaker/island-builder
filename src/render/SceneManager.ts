@@ -987,15 +987,19 @@ export class SceneManager {
       if (!world.isWithinPlayableBounds(wx, wz)) continue;
 
       const h = world.getHeight(wx, wz);
-      if (h > 0 && py <= stepsToWorldY(h)) {
+      const w = world.getWaterLevel(wx, wz);
+      const surfY = w > SEA_LEVEL_STEPS && w > h ? waterStepsToWorldY(w) : h > 0 ? stepsToWorldY(h) : -999;
+      if (surfY > -100 && py <= surfY) {
         const tMid = Math.max(0, t - stepSize * 0.5);
         const mx = worldToCellCoord(rayOrigin.x + dir.x * tMid);
         const mz = worldToCellCoord(rayOrigin.z + dir.z * tMid);
-        if (
-          world.isWithinPlayableBounds(mx, mz) &&
-          rayOrigin.y + dir.y * tMid <= stepsToWorldY(world.getHeight(mx, mz))
-        ) {
-          return { wx: mx, wz: mz };
+        if (world.isWithinPlayableBounds(mx, mz)) {
+          const mh = world.getHeight(mx, mz);
+          const mw = world.getWaterLevel(mx, mz);
+          const mSurfY = mw > SEA_LEVEL_STEPS && mw > mh ? waterStepsToWorldY(mw) : mh > 0 ? stepsToWorldY(mh) : -999;
+          if (mSurfY > -100 && rayOrigin.y + dir.y * tMid <= mSurfY) {
+            return { wx: mx, wz: mz };
+          }
         }
         return { wx, wz };
       }

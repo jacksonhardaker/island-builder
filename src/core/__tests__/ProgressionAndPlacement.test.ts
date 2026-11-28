@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { IslandSaveStore } from '../../storage/IslandSaveStore';
+import { analyzeIsland } from '../progression/IslandAnalyzer';
 import { CozyPromptCard } from '../progression/MilestoneDefinitions';
 import { ProgressionEngine } from '../progression/ProgressionEngine';
 import { CommandHistory } from '../tools/CommandHistory';
@@ -112,6 +113,58 @@ describe('Phase 3 — Cozy Ecosystem Milestones, Sandbox Mode, Prompt Cards & Sa
     expect(engine.isPrefabUnlocked('oak_tree')).toBe(true);
     expect(engine.isToolUnlocked('pond')).toBe(true);
     expect(world.playableHalfExtent).toBeGreaterThanOrEqual(80);
+  });
+
+  it('carves freshwater ponds reliably on sloped hillsides, starter pond rims, and coastal lowlands to unlock Tier 2 (Cozy Hamlet)', () => {
+    // 1. Sloped hillside pond + Tier 2 unlock
+    const worldSlope = createStarterIsland(42);
+    const engine = new ProgressionEngine(1, false);
+    const history = new CommandHistory();
+
+    const beforeMetrics = analyzeIsland(worldSlope);
+    expect(beforeMetrics.pondAreaUnits).toBeLessThan(12);
+
+    // Plant flora to satisfy the 18+ natureCount condition
+    let planted = 0;
+    for (let wx = -24; wx <= 24 && planted < 12; wx += 4) {
+      for (let wz = -20; wz <= 22 && planted < 12; wz += 4) {
+        if (placePrefabCommand(worldSlope, 'oak_tree', wx, wz, 0)) {
+          planted++;
+        }
+      }
+    }
+    expect(analyzeIsland(worldSlope).natureCount).toBeGreaterThanOrEqual(18);
+
+    // Single Pond brush stamp on a sloped hillside around (10, -8)
+    const slopePond = new TerrainBrushSession(worldSlope, { tool: 'pond', radius: 6 });
+    expect(slopePond.applyAt(10, -8, true)).toBe(true);
+    history.push(slopePond.recorder.finalize());
+
+    const afterSlopeMetrics = analyzeIsland(worldSlope);
+    expect(afterSlopeMetrics.pondAreaUnits).toBeGreaterThan(12);
+    expect(worldSlope.getWaterLevel(10, -8)).toBeGreaterThan(worldSlope.getHeight(10, -8));
+
+    const evalTier2 = engine.evaluateWorld(worldSlope);
+    expect(evalTier2.status.highestUnlockedTier).toBeGreaterThanOrEqual(2);
+    expect(evalTier2.newlyUnlocked.some((t) => t.id === 'cozy_hamlet')).toBe(true);
+
+    // Atomic undo restores exact starter pond area
+    expect(history.undo(worldSlope)).toBe(true);
+    expect(analyzeIsland(worldSlope).pondAreaUnits).toBe(beforeMetrics.pondAreaUnits);
+
+    // 2. Dragging across the starter hilltop pond's rim expands it instead of draining it
+    const worldExpand = createStarterIsland(42);
+    const basePondArea = analyzeIsland(worldExpand).pondAreaUnits;
+    const expandSession = new TerrainBrushSession(worldExpand, { tool: 'pond', radius: 6 });
+    expect(expandSession.applyAt(-9, -9, true)).toBe(true);
+    expect(analyzeIsland(worldExpand).pondAreaUnits).toBeGreaterThan(12);
+    expect(analyzeIsland(worldExpand).pondAreaUnits).toBeGreaterThan(basePondArea);
+
+    // 3. Carving a pond on low coastal beach/meadow (near sea level) also counts toward pondAreaUnits
+    const worldLowland = createStarterIsland(42);
+    const lowlandSession = new TerrainBrushSession(worldLowland, { tool: 'pond', radius: 6 });
+    expect(lowlandSession.applyAt(18, 12, true)).toBe(true);
+    expect(analyzeIsland(worldLowland).pondAreaUnits).toBeGreaterThan(12);
   });
 
   it('unlocks all tools, landmarks, and 256x256 sanctuary sea immediately when Sandbox Mode is enabled', () => {

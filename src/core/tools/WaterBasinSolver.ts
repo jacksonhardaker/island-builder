@@ -18,7 +18,7 @@ export function fillEnclosedBasin(
   seedX: number,
   seedZ: number,
   recorder?: StrokeRecorder,
-  maxBasinCells = 1600
+  maxBasinCells = 3200
 ): number {
   const startH = world.getHeight(seedX, seedZ);
   if (startH < SEA_LEVEL_STEPS) {
@@ -134,7 +134,7 @@ function validateOrDrainPerchedPond(
   let minRimHeight = pondLevel;
   let qHead = 0;
 
-  while (qHead < queue.length && localVisited.size <= 2400) {
+  while (qHead < queue.length && localVisited.size <= 4096) {
     const [cx, cz] = queue[qHead++];
     globalVisited.add(`${cx},${cz}`);
 

@@ -49,7 +49,7 @@ export function analyzeIsland(world: ChunkedWorld): IslandSnapshotMetrics {
         if (m === SurfaceMaterial.CobblePath || m === SurfaceMaterial.WoodDeck) {
           pathCells++;
         }
-      } else if (w > SEA_LEVEL_STEPS && w > h) {
+      } else if (w > h && (w > SEA_LEVEL_STEPS || m === SurfaceMaterial.PondBed)) {
         pondCells++;
       }
     }
@@ -88,7 +88,11 @@ export function analyzeIsland(world: ChunkedWorld): IslandSnapshotMetrics {
     if (meta.tags.includes('pier')) {
       hasWaterfrontPier = true;
     }
-    if (meta.tags.includes('pond_flora') && w > SEA_LEVEL_STEPS) {
+    if (
+      meta.tags.includes('pond_flora') &&
+      w > h &&
+      (w > SEA_LEVEL_STEPS || world.getMaterial(ent.wx, ent.wz) === SurfaceMaterial.PondBed)
+    ) {
       hasPondFlora = true;
     }
   }
