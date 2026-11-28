@@ -149,4 +149,54 @@ export class CozyAudioEngine {
     osc.start(t);
     osc.stop(t + 0.26);
   }
+
+  public playPlacePropNote(isWaterProp = false): void {
+    if (this.muted) return;
+    if (!this.initialized) this.unlockAndStart();
+    if (!this.ctx || !this.masterGain) return;
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+
+    const t = this.ctx.currentTime;
+    const notes = isWaterProp ? [392.0, 523.25] : [440.0, 587.33];
+    notes.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const env = this.ctx.createGain();
+      osc.type = 'triangle';
+      const start = t + i * 0.055;
+      osc.frequency.setValueAtTime(freq, start);
+      env.gain.setValueAtTime(0.001, start);
+      env.gain.linearRampToValueAtTime(0.095, start + 0.01);
+      env.gain.exponentialRampToValueAtTime(0.0008, start + 0.22);
+      osc.connect(env);
+      env.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    });
+  }
+
+  public playMilestoneChime(): void {
+    if (this.muted) return;
+    if (!this.initialized) this.unlockAndStart();
+    if (!this.ctx || !this.masterGain) return;
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+
+    const t = this.ctx.currentTime;
+    const arpeggio = [523.25, 659.25, 783.99, 1046.5];
+    arpeggio.forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const env = this.ctx.createGain();
+      osc.type = 'sine';
+      const start = t + idx * 0.09;
+      osc.frequency.setValueAtTime(freq, start);
+      env.gain.setValueAtTime(0.001, start);
+      env.gain.linearRampToValueAtTime(0.11, start + 0.015);
+      env.gain.exponentialRampToValueAtTime(0.0008, start + 0.42);
+      osc.connect(env);
+      env.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.45);
+    });
+  }
 }

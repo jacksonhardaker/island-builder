@@ -30,6 +30,9 @@ export enum AtlasTile {
   LilyPad = 18,
   CottageWindow = 19,
   TimberBeam = 20,
+  FoliageCherry = 21,
+  LighthouseStripe = 22,
+  SailCanvas = 23,
 }
 
 export interface TileUVRect {
@@ -305,6 +308,28 @@ export function createPixelAtlasTexture(): THREE.DataTexture {
   paintFoliage(AtlasTile.FoliageOak, '#3d8f2c', '#5cb844', '#80d862', 201);
   paintFoliage(AtlasTile.FoliagePalm, '#499c26', '#6ec943', '#96e667', 211);
   paintFoliage(AtlasTile.FoliagePine, '#265e30', '#398546', '#53a660', 223);
+  paintFoliage(AtlasTile.FoliageCherry, '#e07a9a', '#f7a8c0', '#ffd6e5', 229);
+
+  // 22 & 23: Lighthouse red/white painted masonry & warm linen windmill sail / lantern glow
+  for (let y = 0; y < TILE_PX; y++) {
+    const redBand = y < 32;
+    for (let x = 0; x < TILE_PX; x++) {
+      const brick = tileableNoise(x, y, 14, 311);
+      setRgb(
+        AtlasTile.LighthouseStripe,
+        x,
+        y,
+        redBand
+          ? mixRgb(hexToRgb('#bf3b30'), hexToRgb('#de5447'), brick)
+          : mixRgb(hexToRgb('#e6e9ec'), hexToRgb('#ffffff'), brick),
+        2
+      );
+
+      const weave = ((x + y) % 4 === 0) ? 0.92 : 1.0;
+      const sail = mixRgb(hexToRgb('#f2e8cf'), hexToRgb('#fffdf5'), brick * weave);
+      setRgb(AtlasTile.SailCanvas, x, y, sail, 2);
+    }
+  }
 
   // 14 & 19 & 20: Cream Plaster Cottage Wall, Framed Glowing Window, and Timber Beam
   for (let y = 0; y < TILE_PX; y++) {

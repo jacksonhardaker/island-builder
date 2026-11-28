@@ -1,53 +1,71 @@
 import './styles/main.css';
 import { CozyAudioEngine } from './audio/CozyAudioEngine';
+import { ProgressionEngine } from './core/progression/ProgressionEngine';
 import { CommandHistory } from './core/tools/CommandHistory';
 import { ChunkedWorld } from './core/world/ChunkedWorld';
-import { SerializedWorld } from './core/world/types';
 import { createStarterIsland } from './core/world/WorldGenerator';
 import { GestureController } from './input/GestureController';
 import { SceneManager } from './render/SceneManager';
+import { DEFAULT_SLOTS, IslandSaveStore, SavedIslandRecord } from './storage/IslandSaveStore';
 import { HudController } from './ui/HudController';
 
-const LOCAL_SAVE_KEY = 'pocket_atoll_hifi_world_v2';
-
-function loadOrCreateWorld(): ChunkedWorld {
-  try {
-    const raw = localStorage.getItem(LOCAL_SAVE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as SerializedWorld;
-      if (parsed && parsed.version === 2 && Array.isArray(parsed.chunks)) {
-        return ChunkedWorld.fromJSON(parsed);
-      }
-    }
-  } catch {
-    // Fall back to clean starter island
-  }
-  return createStarterIsland(42);
-}
-
-function saveWorldDebounced(world: ChunkedWorld): void {
-  try {
-    localStorage.setItem(LOCAL_SAVE_KEY, JSON.stringify(world.toJSON()));
-  } catch {
-    // Ignore storage quota errors in private browsing
-  }
-}
-
-function bootstrap(): void {
+async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('island-canvas') as HTMLCanvasElement;
   const hudRoot = document.getElementById('hud-root') as HTMLElement;
 
-  let world = loadOrCreateWorld();
-  const history = new CommandHistory(30);
+  const saveStore = new IslandSaveStore();
+  let activeSlotId = saveStore.getActiveSlotId();
+  let slotSpec = DEFAULT_SLOTS.find((s) => s.slotId === activeSlotId) ?? DEFAULT_SLOTS[0];
+
+  const existingRecord = await saveStore.loadSlot(activeSlotId);
+  let world = existingRecord
+    ? ChunkedWorld.fromJSON(existingRecord.world)
+    : createStarterIsland(slotSpec.defaultSeed);
+
+  const progression = new ProgressionEngine(
+    existingRecord?.highestUnlockedTier ?? 0,
+    existingRecord?.sandboxMode ?? false
+  );
+  progression.restoreState(progression.getHighestUnlockedTier(), progression.isSandboxMode(), world);
+
+  const history = new CommandHistory(40);
   const audio = new CozyAudioEngine();
   const sceneManager = new SceneManager(canvas);
+  if (existingRecord?.timeOfDay !== undefined) {
+    sceneManager.setTimeOfDay(existingRecord.timeOfDay);
+  }
   sceneManager.syncWorld(world);
 
   let saveTimer: number | null = null;
-  const scheduleSaveAndSyncUi = () => {
+  const persistNow = async () => {
+    const spec = DEFAULT_SLOTS.find((s) => s.slotId === activeSlotId) ?? DEFAULT_SLOTS[0];
+    const record: SavedIslandRecord = {
+      slotId: activeSlotId,
+      name: spec.name,
+      updatedAt: Date.now(),
+      highestUnlockedTier: progression.getHighestUnlockedTier(),
+      sandboxMode: progression.isSandboxMode(),
+      timeOfDay: sceneManager.getTimeOfDay(),
+      world: world.toJSON(),
+    };
+    await saveStore.saveSlot(record);
+  };
+
+  const evaluateAndScheduleSave = (celebrateUnlocks = true) => {
     hud.syncHistoryState(history.canUndo(), history.canRedo());
+    const { status, newlyUnlocked } = progression.evaluateWorld(world);
+    if (newlyUnlocked.length > 0) {
+      sceneManager.syncWorld(world);
+      if (celebrateUnlocks) {
+        audio.playMilestoneChime();
+      }
+    }
+    hud.syncProgression(status, celebrateUnlocks ? newlyUnlocked : []);
+
     if (saveTimer !== null) window.clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => saveWorldDebounced(world), 350);
+    saveTimer = window.setTimeout(() => {
+      void persistNow();
+    }, 350);
   };
 
   const gestures = new GestureController({
@@ -56,62 +74,129 @@ function bootstrap(): void {
     sceneManager,
     history,
     audio,
-    onWorldChanged: scheduleSaveAndSyncUi,
+    onWorldChanged: () => evaluateAndScheduleSave(true),
   });
 
-  let islandSeed = 42;
-  const hud = new HudController(hudRoot, {
-    onSelectTool: (tool) => {
+  let customSeedCounter = 500;
+  const hud = new HudController(hudRoot, progression, {
+    onSelectBrushTool: (tool) => {
+      gestures.mode = 'brush';
       gestures.activeTool = tool;
+      gestures.activePrefabId = null;
+      sceneManager.clearPlacementPreview();
       if (tool === 'camera') {
         sceneManager.setBrushCursor(null, null, world, gestures.brushRadius);
       }
     },
+    onSelectPrefab: (prefabId) => {
+      gestures.mode = 'place_prefab';
+      gestures.activePrefabId = prefabId;
+      sceneManager.setBrushCursor(null, null, world, gestures.brushRadius);
+    },
     onSelectRadius: (radius) => {
       gestures.brushRadius = radius;
+    },
+    onRotatePlacement: () => gestures.rotatePlacementClockwise(),
+    onToggleSandbox: () => {
+      const next = !progression.isSandboxMode();
+      progression.setSandboxMode(next, world);
+      sceneManager.syncWorld(world);
+      audio.playSculptNote(next ? 34 : 22, 'smooth');
+      evaluateAndScheduleSave(false);
     },
     onUndo: () => {
       if (history.undo(world)) {
         sceneManager.syncWorld(world);
-        audio.playSculptNote(5, 'smooth');
-        scheduleSaveAndSyncUi();
+        audio.playSculptNote(20, 'smooth');
+        evaluateAndScheduleSave(false);
       }
     },
     onRedo: () => {
       if (history.redo(world)) {
         sceneManager.syncWorld(world);
-        audio.playSculptNote(7, 'smooth');
-        scheduleSaveAndSyncUi();
+        audio.playSculptNote(26, 'smooth');
+        evaluateAndScheduleSave(false);
       }
     },
     onToggleMute: () => audio.toggleMute(),
-    onTimeOfDayChange: (t) => sceneManager.setTimeOfDay(t),
-    onResetIsland: () => {
-      islandSeed = (islandSeed * 1664525 + 1013904223) >>> 0;
-      world = createStarterIsland(islandSeed % 10000);
+    onTimeOfDayChange: (t) => {
+      sceneManager.setTimeOfDay(t);
+      evaluateAndScheduleSave(false);
+    },
+    onSelectSaveSlot: async (slotId) => {
+      await persistNow();
+      activeSlotId = slotId;
+      saveStore.setActiveSlotId(slotId);
+      slotSpec = DEFAULT_SLOTS.find((s) => s.slotId === slotId) ?? DEFAULT_SLOTS[0];
+      const loaded = await saveStore.loadSlot(slotId);
+      world = loaded ? ChunkedWorld.fromJSON(loaded.world) : createStarterIsland(slotSpec.defaultSeed);
+      progression.restoreState(loaded?.highestUnlockedTier ?? 0, loaded?.sandboxMode ?? false, world);
+      const tod = loaded?.timeOfDay ?? 0.33;
+      sceneManager.setTimeOfDay(tod);
       history.clear();
       gestures.setWorld(world);
       sceneManager.syncWorld(world);
-      audio.playSculptNote(8, 'water');
-      scheduleSaveAndSyncUi();
+      hud.setActiveSlotVisual(slotId, tod);
+      evaluateAndScheduleSave(false);
+    },
+    onResetCurrentSlot: () => {
+      customSeedCounter = (customSeedCounter * 1664525 + 1013904223) >>> 0;
+      world = createStarterIsland(customSeedCounter % 10000);
+      progression.restoreState(0, progression.isSandboxMode(), world);
+      history.clear();
+      gestures.setWorld(world);
+      sceneManager.syncWorld(world);
+      audio.playSculptNote(28, 'water');
+      evaluateAndScheduleSave(false);
+    },
+    onExportIsland: () => {
+      const spec = DEFAULT_SLOTS.find((s) => s.slotId === activeSlotId) ?? DEFAULT_SLOTS[0];
+      saveStore.exportRecordAsJsonFile({
+        slotId: activeSlotId,
+        name: spec.name,
+        updatedAt: Date.now(),
+        highestUnlockedTier: progression.getHighestUnlockedTier(),
+        sandboxMode: progression.isSandboxMode(),
+        timeOfDay: sceneManager.getTimeOfDay(),
+        world: world.toJSON(),
+      });
+    },
+    onImportIslandFile: async (file) => {
+      const text = await file.text();
+      const spec = DEFAULT_SLOTS.find((s) => s.slotId === activeSlotId) ?? DEFAULT_SLOTS[0];
+      const imported = IslandSaveStore.parseImportedJson(text, activeSlotId, spec.name);
+      if (!imported) return;
+      world = ChunkedWorld.fromJSON(imported.world);
+      progression.restoreState(imported.highestUnlockedTier, imported.sandboxMode, world);
+      sceneManager.setTimeOfDay(imported.timeOfDay);
+      history.clear();
+      gestures.setWorld(world);
+      sceneManager.syncWorld(world);
+      hud.setActiveSlotVisual(activeSlotId, imported.timeOfDay);
+      evaluateAndScheduleSave(false);
     },
   });
 
+  hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay());
+  evaluateAndScheduleSave(false);
+
   window.addEventListener('resize', () => sceneManager.handleResize());
 
-  // Keyboard shortcuts for desktop comfort (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z)
   window.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       if (e.shiftKey) {
         if (history.redo(world)) {
           sceneManager.syncWorld(world);
-          scheduleSaveAndSyncUi();
+          evaluateAndScheduleSave(false);
         }
       } else if (history.undo(world)) {
         sceneManager.syncWorld(world);
-        scheduleSaveAndSyncUi();
+        evaluateAndScheduleSave(false);
       }
+    } else if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey) {
+      const q = gestures.rotatePlacementClockwise();
+      hud.syncRotationAngle(q);
     }
   });
 
@@ -124,4 +209,4 @@ function bootstrap(): void {
   requestAnimationFrame(animate);
 }
 
-bootstrap();
+void bootstrap();

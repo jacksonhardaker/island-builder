@@ -92,7 +92,7 @@ export class VoxelPrefabCatalog {
   }
 
   private registerDefaults(): void {
-    // 1. High-detail Coastal Palm Tree (segmented curved trunk + drooping layered fronds)
+    // 1. Coastal Palm Tree
     this.geometries.set(
       'palm_tree',
       buildCompositeBoxGeometry([
@@ -101,7 +101,6 @@ export class VoxelPrefabCatalog {
         { x: 0.06, y: 0.46, z: 0.02, w: 0.17, h: 0.34, d: 0.17, tileTop: AtlasTile.TrunkBark, shade: 0.96 },
         { x: 0.11, y: 0.78, z: 0.04, w: 0.15, h: 0.32, d: 0.15, tileTop: AtlasTile.TrunkBark, shade: 0.98 },
         { x: 0.15, y: 1.08, z: 0.05, w: 0.14, h: 0.24, d: 0.14, tileTop: AtlasTile.TrunkBark },
-        // Crown & arching multi-segment fronds
         { x: 0.16, y: 1.28, z: 0.05, w: 0.36, h: 0.16, d: 0.36, tileTop: AtlasTile.FoliagePalm, shade: 1.03 },
         { x: 0.48, y: 1.24, z: 0.05, w: 0.38, h: 0.12, d: 0.24, tileTop: AtlasTile.FoliagePalm },
         { x: 0.74, y: 1.14, z: 0.05, w: 0.24, h: 0.1, d: 0.2, tileTop: AtlasTile.FoliagePalm, shade: 0.94 },
@@ -114,7 +113,7 @@ export class VoxelPrefabCatalog {
       ])
     );
 
-    // 2. High-detail Lush Oak Tree (flared roots + multi-cluster rounded voxel canopy)
+    // 2. Rounded Oak Tree
     this.geometries.set(
       'oak_tree',
       buildCompositeBoxGeometry([
@@ -127,7 +126,7 @@ export class VoxelPrefabCatalog {
       ])
     );
 
-    // 3. High-detail Layered Highland Pine Tree
+    // 3. Highland Pine Tree
     this.geometries.set(
       'pine_tree',
       buildCompositeBoxGeometry([
@@ -141,15 +140,65 @@ export class VoxelPrefabCatalog {
       ])
     );
 
-    // 4. High-detail Multi-Block Cottage (spans ~4.5 x 4 fine blocks, grounded stone foundation skirt)
+    // 4. Pink Cherry Blossom Sanctuary Tree
+    this.geometries.set(
+      'cherry_tree',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.12, z: 0, w: 0.3, h: 0.22, d: 0.3, tileTop: AtlasTile.TimberBeam, shade: 0.88 },
+        { x: -0.03, y: 0.1, z: 0, w: 0.22, h: 0.48, d: 0.22, tileTop: AtlasTile.TimberBeam },
+        { x: 0.1, y: 0.48, z: 0.06, w: 0.16, h: 0.28, d: 0.16, tileTop: AtlasTile.TimberBeam },
+        { x: 0, y: 0.58, z: 0, w: 0.96, h: 0.34, d: 0.96, tileTop: AtlasTile.FoliageCherry, shade: 0.97 },
+        { x: 0.22, y: 0.74, z: 0.16, w: 0.68, h: 0.32, d: 0.68, tileTop: AtlasTile.FoliageCherry, shade: 1.03 },
+        { x: -0.2, y: 0.78, z: -0.14, w: 0.64, h: 0.32, d: 0.64, tileTop: AtlasTile.FoliageCherry, shade: 1.01 },
+        { x: 0.02, y: 1.02, z: 0.02, w: 0.52, h: 0.24, d: 0.52, tileTop: AtlasTile.FoliageCherry, shade: 1.06 },
+      ])
+    );
+
+    // 5. Cascading Weeping Willow Tree
+    this.geometries.set(
+      'willow_tree',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.12, z: 0, w: 0.32, h: 0.24, d: 0.32, tileTop: AtlasTile.TrunkBark, shade: 0.86 },
+        { x: 0, y: 0.12, z: 0, w: 0.24, h: 0.62, d: 0.24, tileTop: AtlasTile.TrunkBark },
+        { x: 0, y: 0.7, z: 0, w: 0.92, h: 0.36, d: 0.92, tileTop: AtlasTile.FoliagePalm, shade: 0.98 },
+        { x: 0, y: 0.98, z: 0, w: 0.62, h: 0.24, d: 0.62, tileTop: AtlasTile.FoliagePalm, shade: 1.04 },
+        // Drooping willow curtains
+        { x: 0.42, y: 0.28, z: 0.0, w: 0.14, h: 0.56, d: 0.74, tileTop: AtlasTile.FoliagePalm, shade: 0.91 },
+        { x: -0.42, y: 0.28, z: 0.0, w: 0.14, h: 0.56, d: 0.74, tileTop: AtlasTile.FoliagePalm, shade: 0.91 },
+        { x: 0.0, y: 0.28, z: 0.42, w: 0.74, h: 0.56, d: 0.14, tileTop: AtlasTile.FoliagePalm, shade: 0.93 },
+        { x: 0.0, y: 0.28, z: -0.42, w: 0.74, h: 0.56, d: 0.14, tileTop: AtlasTile.FoliagePalm, shade: 0.9 },
+      ])
+    );
+
+    // 6. 3D Wildflower & Berry Clump
+    this.geometries.set(
+      'wildflowers',
+      buildCompositeBoxGeometry([
+        { x: -0.06, y: -0.04, z: 0.04, w: 0.28, h: 0.16, d: 0.28, tileTop: AtlasTile.MeadowTop },
+        { x: 0.1, y: -0.04, z: -0.08, w: 0.22, h: 0.12, d: 0.22, tileTop: AtlasTile.MeadowTop, shade: 0.96 },
+        { x: -0.06, y: 0.12, z: 0.04, w: 0.1, h: 0.08, d: 0.1, tileTop: AtlasTile.FoliageCherry, shade: 1.06 },
+        { x: 0.1, y: 0.08, z: -0.08, w: 0.09, h: 0.08, d: 0.09, tileTop: AtlasTile.SailCanvas, shade: 1.05 },
+      ])
+    );
+
+    // 7. Cattail Pond Reeds
+    this.geometries.set(
+      'reeds',
+      buildCompositeBoxGeometry([
+        { x: -0.08, y: -0.15, z: 0.05, w: 0.05, h: 0.52, d: 0.05, tileTop: AtlasTile.FoliagePine },
+        { x: -0.08, y: 0.34, z: 0.05, w: 0.08, h: 0.14, d: 0.08, tileTop: AtlasTile.TimberBeam },
+        { x: 0.07, y: -0.15, z: -0.04, w: 0.05, h: 0.44, d: 0.05, tileTop: AtlasTile.FoliageOak },
+        { x: 0.07, y: 0.26, z: -0.04, w: 0.08, h: 0.12, d: 0.08, tileTop: AtlasTile.TimberBeam },
+        { x: 0.02, y: -0.15, z: 0.09, w: 0.05, h: 0.36, d: 0.05, tileTop: AtlasTile.FoliagePine, shade: 0.94 },
+      ])
+    );
+
+    // 8. Cozy Timber & Terracotta Cottage
     this.geometries.set(
       'cottage',
       buildCompositeBoxGeometry([
-        // Deep stone foundation skirt so cottage stays grounded even on 1-3 step slopes
         { x: 0, y: -0.35, z: 0, w: 1.12, h: 0.48, d: 1.0, tileTop: AtlasTile.CliffTop, tileSide: AtlasTile.CliffSide },
-        // Stone front doorstep
         { x: 0, y: -0.12, z: 0.56, w: 0.36, h: 0.22, d: 0.2, tileTop: AtlasTile.CobbleTop, tileSide: AtlasTile.CliffSide },
-        // Cream plaster & timber walls with paned glowing windows
         {
           x: 0,
           y: 0.13,
@@ -161,24 +210,126 @@ export class VoxelPrefabCatalog {
           tileSide: AtlasTile.CottageWall,
           tileFront: AtlasTile.CottageWindow,
         },
-        // Timber corner pillars
         { x: -0.47, y: 0.13, z: 0.41, w: 0.08, h: 0.65, d: 0.08, tileTop: AtlasTile.TimberBeam },
         { x: 0.47, y: 0.13, z: 0.41, w: 0.08, h: 0.65, d: 0.08, tileTop: AtlasTile.TimberBeam },
         { x: -0.47, y: 0.13, z: -0.41, w: 0.08, h: 0.65, d: 0.08, tileTop: AtlasTile.TimberBeam },
         { x: 0.47, y: 0.13, z: -0.41, w: 0.08, h: 0.65, d: 0.08, tileTop: AtlasTile.TimberBeam },
-        // 5-tier fine stepped pitched terracotta roof
         { x: 0, y: 0.75, z: 0, w: 1.18, h: 0.12, d: 1.04, tileTop: AtlasTile.RoofTerracotta, shade: 0.96 },
         { x: 0, y: 0.87, z: 0, w: 0.98, h: 0.12, d: 1.0, tileTop: AtlasTile.RoofTerracotta, shade: 0.99 },
         { x: 0, y: 0.99, z: 0, w: 0.76, h: 0.12, d: 0.96, tileTop: AtlasTile.RoofTerracotta, shade: 1.02 },
         { x: 0, y: 1.11, z: 0, w: 0.52, h: 0.11, d: 0.94, tileTop: AtlasTile.RoofTerracotta, shade: 1.05 },
         { x: 0, y: 1.22, z: 0, w: 0.26, h: 0.1, d: 0.92, tileTop: AtlasTile.RoofTerracotta, shade: 1.08 },
-        // Stone chimney with cap
         { x: 0.3, y: 0.85, z: -0.22, w: 0.2, h: 0.52, d: 0.2, tileTop: AtlasTile.CliffTop, tileSide: AtlasTile.CliffSide },
         { x: 0.3, y: 1.37, z: -0.22, w: 0.25, h: 0.06, d: 0.25, tileTop: AtlasTile.CliffTop, shade: 1.04 },
       ])
     );
 
-    // 5. Multi-stone Coastal Boulder cluster
+    // 9. Waterfront Cedar Pier / Dock
+    this.geometries.set(
+      'wooden_pier',
+      buildCompositeBoxGeometry([
+        { x: 0, y: 0.04, z: 0, w: 0.68, h: 0.1, d: 1.45, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        { x: -0.28, y: -0.85, z: 0.58, w: 0.11, h: 1.05, d: 0.11, tileTop: AtlasTile.TimberBeam },
+        { x: 0.28, y: -0.85, z: 0.58, w: 0.11, h: 1.05, d: 0.11, tileTop: AtlasTile.TimberBeam },
+        { x: -0.28, y: -0.85, z: -0.58, w: 0.11, h: 1.05, d: 0.11, tileTop: AtlasTile.TimberBeam },
+        { x: 0.28, y: -0.85, z: -0.58, w: 0.11, h: 1.05, d: 0.11, tileTop: AtlasTile.TimberBeam },
+      ])
+    );
+
+    // 10. Auto-Path Cedar Footbridge Segment (sits over water with pilings!)
+    this.geometries.set(
+      'wood_bridge',
+      buildCompositeBoxGeometry([
+        { x: 0, y: 0.02, z: 0, w: 0.56, h: 0.08, d: 0.56, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        { x: -0.24, y: 0.1, z: 0, w: 0.06, h: 0.09, d: 0.56, tileTop: AtlasTile.TimberBeam },
+        { x: 0.24, y: 0.1, z: 0, w: 0.06, h: 0.09, d: 0.56, tileTop: AtlasTile.TimberBeam },
+        { x: -0.22, y: -0.75, z: 0, w: 0.08, h: 0.8, d: 0.08, tileTop: AtlasTile.TimberBeam },
+        { x: 0.22, y: -0.75, z: 0, w: 0.08, h: 0.8, d: 0.08, tileTop: AtlasTile.TimberBeam },
+      ])
+    );
+
+    // 11. Warm Path Lantern
+    this.geometries.set(
+      'lantern',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.1, z: 0, w: 0.16, h: 0.18, d: 0.16, tileTop: AtlasTile.CliffTop },
+        { x: 0, y: 0.08, z: 0, w: 0.09, h: 0.52, d: 0.09, tileTop: AtlasTile.TimberBeam },
+        { x: 0.08, y: 0.56, z: 0, w: 0.24, h: 0.07, d: 0.09, tileTop: AtlasTile.TimberBeam },
+        { x: 0.15, y: 0.4, z: 0, w: 0.14, h: 0.16, d: 0.14, tileTop: AtlasTile.SailCanvas, shade: 1.1 },
+      ])
+    );
+
+    // 12. Bobbing Wooden Rowboat
+    this.geometries.set(
+      'rowboat',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.04, z: 0, w: 0.44, h: 0.14, d: 0.86, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        { x: 0, y: 0.02, z: 0.48, w: 0.28, h: 0.14, d: 0.16, tileTop: AtlasTile.TimberBeam },
+        { x: 0, y: 0.02, z: -0.46, w: 0.34, h: 0.13, d: 0.14, tileTop: AtlasTile.TimberBeam },
+        { x: 0, y: 0.08, z: 0.02, w: 0.38, h: 0.05, d: 0.14, tileTop: AtlasTile.SailCanvas },
+      ])
+    );
+
+    // 13. Hilltop Windmill Tower + Separate Spinning Rotor Sails
+    this.geometries.set(
+      'windmill',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.35, z: 0, w: 1.08, h: 0.48, d: 1.08, tileTop: AtlasTile.CliffTop, tileSide: AtlasTile.CliffSide },
+        { x: 0, y: 0.13, z: 0, w: 0.88, h: 0.52, d: 0.88, tileTop: AtlasTile.CottageWall, tileFront: AtlasTile.CottageWindow },
+        { x: 0, y: 0.65, z: 0, w: 0.74, h: 0.5, d: 0.74, tileTop: AtlasTile.CottageWall, shade: 1.02 },
+        { x: 0, y: 1.15, z: 0, w: 0.64, h: 0.32, d: 0.64, tileTop: AtlasTile.TimberBeam },
+        { x: 0, y: 1.47, z: 0, w: 0.72, h: 0.16, d: 0.72, tileTop: AtlasTile.RoofTerracotta },
+        { x: 0, y: 1.63, z: 0, w: 0.46, h: 0.15, d: 0.46, tileTop: AtlasTile.RoofTerracotta, shade: 1.05 },
+      ])
+    );
+
+    this.geometries.set(
+      'windmill_rotor',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.07, z: 0, w: 0.14, h: 0.14, d: 0.22, tileTop: AtlasTile.TimberBeam },
+        // 4 timber spars
+        { x: 0, y: -0.85, z: 0.04, w: 0.07, h: 1.7, d: 0.06, tileTop: AtlasTile.TimberBeam },
+        { x: 0, y: -0.035, z: 0.04, w: 1.7, h: 0.07, d: 0.06, tileTop: AtlasTile.TimberBeam },
+        // 4 woven linen sails
+        { x: 0.14, y: 0.16, z: 0.06, w: 0.22, h: 0.64, d: 0.03, tileTop: AtlasTile.SailCanvas },
+        { x: -0.14, y: -0.8, z: 0.06, w: 0.22, h: 0.64, d: 0.03, tileTop: AtlasTile.SailCanvas },
+        { x: 0.48, y: -0.18, z: 0.06, w: 0.64, h: 0.22, d: 0.03, tileTop: AtlasTile.SailCanvas },
+        { x: -0.48, y: 0.04, z: 0.06, w: 0.64, h: 0.22, d: 0.03, tileTop: AtlasTile.SailCanvas },
+      ])
+    );
+
+    // 14. Striped Coastal Lighthouse
+    this.geometries.set(
+      'lighthouse',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.35, z: 0, w: 1.04, h: 0.5, d: 1.04, tileTop: AtlasTile.CliffTop, tileSide: AtlasTile.CliffSide },
+        { x: 0, y: 0.15, z: 0, w: 0.76, h: 0.55, d: 0.76, tileTop: AtlasTile.LighthouseStripe },
+        { x: 0, y: 0.7, z: 0, w: 0.64, h: 0.55, d: 0.64, tileTop: AtlasTile.LighthouseStripe, shade: 1.02 },
+        { x: 0, y: 1.25, z: 0, w: 0.54, h: 0.48, d: 0.54, tileTop: AtlasTile.LighthouseStripe, shade: 1.04 },
+        // Balcony gallery + glowing glass lantern room + red cupola
+        { x: 0, y: 1.73, z: 0, w: 0.68, h: 0.09, d: 0.68, tileTop: AtlasTile.CliffTop },
+        { x: 0, y: 1.82, z: 0, w: 0.44, h: 0.3, d: 0.44, tileTop: AtlasTile.SailCanvas, shade: 1.12 },
+        { x: 0, y: 2.12, z: 0, w: 0.54, h: 0.12, d: 0.54, tileTop: AtlasTile.RoofTerracotta },
+        { x: 0, y: 2.24, z: 0, w: 0.28, h: 0.12, d: 0.28, tileTop: AtlasTile.RoofTerracotta, shade: 1.06 },
+      ])
+    );
+
+    // 15. Sanctuary Garden Gazebo
+    this.geometries.set(
+      'gazebo',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.3, z: 0, w: 1.06, h: 0.42, d: 1.06, tileTop: AtlasTile.CobbleTop, tileSide: AtlasTile.CliffSide },
+        { x: -0.38, y: 0.12, z: -0.38, w: 0.09, h: 0.58, d: 0.09, tileTop: AtlasTile.SailCanvas },
+        { x: 0.38, y: 0.12, z: -0.38, w: 0.09, h: 0.58, d: 0.09, tileTop: AtlasTile.SailCanvas },
+        { x: -0.38, y: 0.12, z: 0.38, w: 0.09, h: 0.58, d: 0.09, tileTop: AtlasTile.SailCanvas },
+        { x: 0.38, y: 0.12, z: 0.38, w: 0.09, h: 0.58, d: 0.09, tileTop: AtlasTile.SailCanvas },
+        { x: 0, y: 0.7, z: 0, w: 1.14, h: 0.12, d: 1.14, tileTop: AtlasTile.RoofTerracotta },
+        { x: 0, y: 0.82, z: 0, w: 0.82, h: 0.12, d: 0.82, tileTop: AtlasTile.RoofTerracotta, shade: 1.03 },
+        { x: 0, y: 0.94, z: 0, w: 0.44, h: 0.12, d: 0.44, tileTop: AtlasTile.RoofTerracotta, shade: 1.07 },
+      ])
+    );
+
+    // 16. Coastal Stone Boulder cluster
     this.geometries.set(
       'coastal_rock',
       buildCompositeBoxGeometry([
@@ -188,12 +339,22 @@ export class VoxelPrefabCatalog {
       ])
     );
 
-    // 6. Detailed Floating Pond Lily Pad + Blossom
+    // 17. Floating Pond Lily Pad + Blossom
     this.geometries.set(
       'lily_pad',
       buildCompositeBoxGeometry([
         { x: 0, y: 0.0, z: 0, w: 0.34, h: 0.03, d: 0.34, tileTop: AtlasTile.LilyPad },
         { x: 0, y: 0.03, z: 0, w: 0.09, h: 0.05, d: 0.09, tileTop: AtlasTile.LilyPad, shade: 1.08 },
+      ])
+    );
+
+    // 18. Miniature Circling Seagull
+    this.geometries.set(
+      'seagull',
+      buildCompositeBoxGeometry([
+        { x: 0, y: 0, z: 0, w: 0.07, h: 0.05, d: 0.18, tileTop: AtlasTile.SailCanvas },
+        { x: -0.11, y: 0.02, z: 0.01, w: 0.16, h: 0.03, d: 0.08, tileTop: AtlasTile.SailCanvas, shade: 0.98 },
+        { x: 0.11, y: 0.02, z: 0.01, w: 0.16, h: 0.03, d: 0.08, tileTop: AtlasTile.SailCanvas, shade: 0.98 },
       ])
     );
   }

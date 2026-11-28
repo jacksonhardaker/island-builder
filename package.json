@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "icons": "node scripts/generate-game-icons.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -15,6 +16,7 @@
     "three": "^0.170.0"
   },
   "devDependencies": {
+    "@iconify-json/game-icons": "^1.2.4",
     "@types/three": "^0.170.0",
     "typescript": "^5.6.3",
     "vite": "^5.4.11",

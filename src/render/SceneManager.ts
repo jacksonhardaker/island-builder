@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { canPlacePrefabAt } from '../core/tools/PlacementController';
 import { ChunkedWorld } from '../core/world/ChunkedWorld';
 import {
   BLOCK_WORLD_SIZE,
@@ -11,10 +12,18 @@ import {
 } from '../core/world/types';
 import { evaluateLightingAtTime, LightingState } from './lighting/TimeOfDayPresets';
 import { TiltShiftComposer } from './postfx/TiltShiftComposer';
+import { getPrefabMetadata } from './prefabs/PrefabCatalog';
 import { VoxelPrefabCatalog } from './prefabs/VoxelPrefabBuilder';
 import { buildChunkTerrainGeometry } from './terrain/ChunkVoxelMesher';
 import { createPixelAtlasTexture } from './textures/PixelAtlasGenerator';
 import { SmoothWaterSystem } from './water/SmoothWaterSystem';
+
+interface SmokePuff {
+  mesh: THREE.Mesh;
+  origin: THREE.Vector3;
+  age: number;
+  lifetime: number;
+}
 
 export class SceneManager {
   public readonly renderer: THREE.WebGLRenderer;
@@ -24,26 +33,35 @@ export class SceneManager {
   private readonly atlasTexture: THREE.DataTexture;
   private readonly terrainMaterial: THREE.MeshStandardMaterial;
   private readonly propMaterial: THREE.MeshStandardMaterial;
+  private readonly ghostMaterial: THREE.MeshBasicMaterial;
   private readonly chunkMeshes = new Map<string, THREE.Mesh>();
   private readonly chunkGroup = new THREE.Group();
   private readonly propGroup = new THREE.Group();
+  private readonly ambientGroup = new THREE.Group();
   private readonly propCatalog = new VoxelPrefabCatalog();
   private readonly waterSystem = new SmoothWaterSystem();
 
   private readonly sunLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
-  private readonly cottageLanternLights: THREE.PointLight[] = [];
+  private readonly eveningPointLights: THREE.PointLight[] = [];
   private readonly skyDomeMesh: THREE.Mesh;
   private readonly skyDomeMaterial: THREE.ShaderMaterial;
   private readonly brushCursorGroup = new THREE.Group();
   private readonly brushRingMesh: THREE.Mesh;
+  private ghostPreviewMesh: THREE.Mesh | null = null;
+  private ghostPrefabId = '';
+
+  private readonly seagullMeshes: THREE.Mesh[] = [];
+  private readonly smokePuffs: SmokePuff[] = [];
+  private chimneyOrigins: THREE.Vector3[] = [];
+  private lastFrameTime = 0;
 
   private timeOfDay = 0.33;
   private currentLighting: LightingState;
   private lastSyncedWorldVersion = -1;
   private animatedPropMeshes: Array<{
     mesh: THREE.Object3D;
-    kind: 'tree' | 'float' | 'static';
+    kind: 'tree' | 'float' | 'boat' | 'rotor' | 'static';
     phase: number;
     baseY: number;
   }> = [];
@@ -123,9 +141,16 @@ export class SceneManager {
       roughness: 0.82,
       metalness: 0.03,
     });
+    this.ghostMaterial = new THREE.MeshBasicMaterial({
+      color: '#9effb8',
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+    });
 
     this.scene.add(this.chunkGroup);
     this.scene.add(this.propGroup);
+    this.scene.add(this.ambientGroup);
     this.scene.add(this.waterSystem.group);
 
     this.hemiLight = new THREE.HemisphereLight('#9be0ff', '#8c7d65', 1.15);
@@ -135,8 +160,8 @@ export class SceneManager {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1536, 1536);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 95;
-    const shadowBound = 22;
+    this.sunLight.shadow.camera.far = 110;
+    const shadowBound = 28;
     this.sunLight.shadow.camera.left = -shadowBound;
     this.sunLight.shadow.camera.right = shadowBound;
     this.sunLight.shadow.camera.top = shadowBound;
@@ -146,7 +171,6 @@ export class SceneManager {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Unit-radius selection ring scaled dynamically to (radius + 0.5) * BLOCK_WORLD_SIZE
     const ringGeo = new THREE.RingGeometry(0.92, 1.0, 36);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
@@ -162,9 +186,44 @@ export class SceneManager {
     this.brushCursorGroup.visible = false;
     this.scene.add(this.brushCursorGroup);
 
+    this.initAmbientLife();
+
     this.currentLighting = evaluateLightingAtTime(this.timeOfDay);
     this.applyLightingState(this.currentLighting);
     this.updateCameraTransform();
+  }
+
+  private initAmbientLife(): void {
+    // 3 gentle circling miniature seagulls
+    const gullGeo = this.propCatalog.getGeometry('seagull');
+    if (gullGeo) {
+      for (let i = 0; i < 3; i++) {
+        const gull = new THREE.Mesh(gullGeo, this.propMaterial);
+        gull.castShadow = false;
+        this.seagullMeshes.push(gull);
+        this.ambientGroup.add(gull);
+      }
+    }
+
+    // Reusable pool of 15 tiny voxel chimney smoke puffs
+    const puffGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+    for (let i = 0; i < 15; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#f8fafc',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const puffMesh = new THREE.Mesh(puffGeo, mat);
+      puffMesh.visible = false;
+      this.ambientGroup.add(puffMesh);
+      this.smokePuffs.push({
+        mesh: puffMesh,
+        origin: new THREE.Vector3(),
+        age: (i / 15) * 3.2,
+        lifetime: 3.2,
+      });
+    }
   }
 
   public setTimeOfDay(tNormalized: number): void {
@@ -181,7 +240,7 @@ export class SceneManager {
   private applyLightingState(l: LightingState): void {
     this.sunLight.color.copy(l.sunColor);
     this.sunLight.intensity = l.sunIntensity;
-    this.sunLight.position.copy(this.cameraTarget).addScaledVector(l.sunDirection, 42);
+    this.sunLight.position.copy(this.cameraTarget).addScaledVector(l.sunDirection, 46);
     this.sunLight.target.position.copy(this.cameraTarget);
     this.sunLight.target.updateMatrixWorld();
 
@@ -192,20 +251,20 @@ export class SceneManager {
     this.skyDomeMaterial.uniforms.uZenith.value.copy(l.skyZenithColor);
     this.skyDomeMaterial.uniforms.uHorizon.value.copy(l.skyHorizonColor);
 
-    for (const pl of this.cottageLanternLights) {
-      pl.intensity = l.lanternGlowStrength * 3.4;
+    for (const pl of this.eveningPointLights) {
+      pl.intensity = l.lanternGlowStrength * (pl.userData.maxIntensity ?? 3.4);
     }
   }
 
   public updateCameraTransform(): void {
-    this.cameraDistance = THREE.MathUtils.clamp(this.cameraDistance, 8, 52);
+    this.cameraDistance = THREE.MathUtils.clamp(this.cameraDistance, 8, 64);
     this.cameraPolar = THREE.MathUtils.clamp(
       this.cameraPolar,
       THREE.MathUtils.degToRad(24),
       THREE.MathUtils.degToRad(68)
     );
-    this.cameraTarget.x = THREE.MathUtils.clamp(this.cameraTarget.x, -26, 26);
-    this.cameraTarget.z = THREE.MathUtils.clamp(this.cameraTarget.z, -26, 26);
+    this.cameraTarget.x = THREE.MathUtils.clamp(this.cameraTarget.x, -34, 34);
+    this.cameraTarget.z = THREE.MathUtils.clamp(this.cameraTarget.z, -34, 34);
 
     const sinP = Math.sin(this.cameraPolar);
     const cosP = Math.cos(this.cameraPolar);
@@ -216,16 +275,17 @@ export class SceneManager {
     );
     this.camera.lookAt(this.cameraTarget);
 
-    const zoomFactor = 1.0 - THREE.MathUtils.clamp((this.cameraDistance - 10) / 38, 0, 1) * 0.35;
+    const zoomFactor = 1.0 - THREE.MathUtils.clamp((this.cameraDistance - 10) / 48, 0, 1) * 0.35;
     this.composer.setTiltShiftParams(0.49, 0.94 * zoomFactor);
 
     if (this.currentLighting) {
-      this.sunLight.position.copy(this.cameraTarget).addScaledVector(this.currentLighting.sunDirection, 42);
+      this.sunLight.position.copy(this.cameraTarget).addScaledVector(this.currentLighting.sunDirection, 46);
       this.sunLight.target.position.copy(this.cameraTarget);
     }
   }
 
   public setBrushCursor(wx: number | null, wz: number | null, world: ChunkedWorld, radiusCells: number): void {
+    this.clearPlacementPreview();
     if (wx === null || wz === null || !world.isWithinPlayableBounds(wx, wz)) {
       this.brushCursorGroup.visible = false;
       return;
@@ -241,6 +301,59 @@ export class SceneManager {
     const worldRadius = Math.max(0.2, (radiusCells + 0.5) * BLOCK_WORLD_SIZE);
     this.brushRingMesh.scale.set(worldRadius, 1, worldRadius);
     this.brushCursorGroup.visible = true;
+  }
+
+  public setPlacementPreview(
+    prefabId: string | null,
+    wx: number | null,
+    wz: number | null,
+    rotationQuarterTurns: 0 | 1 | 2 | 3,
+    world: ChunkedWorld
+  ): void {
+    this.brushCursorGroup.visible = false;
+    if (!prefabId || wx === null || wz === null || !world.isWithinPlayableBounds(wx, wz)) {
+      this.clearPlacementPreview();
+      return;
+    }
+
+    const meta = getPrefabMetadata(prefabId);
+    const geo = this.propCatalog.getGeometry(prefabId);
+    if (!meta || !geo) {
+      this.clearPlacementPreview();
+      return;
+    }
+
+    if (!this.ghostPreviewMesh || this.ghostPrefabId !== prefabId) {
+      this.clearPlacementPreview();
+      this.ghostPreviewMesh = new THREE.Mesh(geo, this.ghostMaterial);
+      this.ghostPreviewMesh.renderOrder = 9;
+      this.ghostPrefabId = prefabId;
+      this.scene.add(this.ghostPreviewMesh);
+    }
+
+    const valid = canPlacePrefabAt(world, meta, wx, wz);
+    this.ghostMaterial.color.set(valid ? '#9effb8' : '#ff857a');
+
+    const h = world.getHeight(wx, wz);
+    const w = world.getWaterLevel(wx, wz);
+    const onWater = w > h && (meta.surfaceRule === 'water_only' || meta.surfaceRule === 'shore_or_shallow');
+    const baseY = onWater ? waterStepsToWorldY(w) + 0.02 : stepsToWorldY(h);
+
+    this.ghostPreviewMesh.position.set(
+      cellToWorldX(wx) + BLOCK_WORLD_SIZE * 0.5,
+      baseY,
+      cellToWorldZ(wz) + BLOCK_WORLD_SIZE * 0.5
+    );
+    this.ghostPreviewMesh.rotation.y = (rotationQuarterTurns * Math.PI) / 2;
+    this.ghostPreviewMesh.visible = true;
+  }
+
+  public clearPlacementPreview(): void {
+    if (this.ghostPreviewMesh) {
+      this.scene.remove(this.ghostPreviewMesh);
+      this.ghostPreviewMesh = null;
+      this.ghostPrefabId = '';
+    }
   }
 
   public syncWorld(world: ChunkedWorld): void {
@@ -279,11 +392,13 @@ export class SceneManager {
   private rebuildProps(world: ChunkedWorld): void {
     this.propGroup.clear();
     this.animatedPropMeshes = [];
-    for (const light of this.cottageLanternLights) {
+    this.chimneyOrigins = [];
+
+    for (const light of this.eveningPointLights) {
       this.scene.remove(light);
       light.dispose();
     }
-    this.cottageLanternLights.length = 0;
+    this.eveningPointLights.length = 0;
 
     for (const ent of world.getAllEntities()) {
       const geo = this.propCatalog.getGeometry(ent.prefabId);
@@ -295,34 +410,96 @@ export class SceneManager {
 
       const h = world.getHeight(ent.wx, ent.wz);
       const w = world.getWaterLevel(ent.wx, ent.wz);
-      const isFloating = ent.prefabId === 'lily_pad';
-      const baseY = isFloating && w > h ? waterStepsToWorldY(w) + 0.01 : stepsToWorldY(h);
+      const overWater = w > h;
+
+      let baseY = stepsToWorldY(h);
+      if (ent.prefabId === 'lily_pad' || ent.prefabId === 'rowboat') {
+        baseY = overWater ? waterStepsToWorldY(w) + 0.01 : stepsToWorldY(h);
+      } else if (ent.prefabId === 'wood_bridge' || ent.prefabId === 'wooden_pier') {
+        baseY = overWater ? waterStepsToWorldY(w) + 0.04 : stepsToWorldY(h);
+      }
 
       const worldX = cellToWorldX(ent.wx) + BLOCK_WORLD_SIZE * 0.5;
       const worldZ = cellToWorldZ(ent.wz) + BLOCK_WORLD_SIZE * 0.5;
+      const rotY = (ent.rotationQuarterTurns * Math.PI) / 2;
 
       mesh.position.set(worldX, baseY, worldZ);
-      mesh.rotation.y = (ent.rotationQuarterTurns * Math.PI) / 2;
-      const s = ent.prefabId === 'cottage' ? 1.0 : 0.92 + ent.scaleSeed * 0.16;
+      mesh.rotation.y = rotY;
+      const fixedScale =
+        ent.prefabId === 'cottage' ||
+        ent.prefabId === 'windmill' ||
+        ent.prefabId === 'lighthouse' ||
+        ent.prefabId === 'gazebo' ||
+        ent.prefabId === 'wood_bridge' ||
+        ent.prefabId === 'wooden_pier';
+      const s = fixedScale ? 1.0 : 0.9 + ent.scaleSeed * 0.18;
       mesh.scale.set(s, s, s);
+
+      // Attach spinning rotor sails to Windmill!
+      if (ent.prefabId === 'windmill') {
+        const rotorGeo = this.propCatalog.getGeometry('windmill_rotor');
+        if (rotorGeo) {
+          const rotorMesh = new THREE.Mesh(rotorGeo, this.propMaterial);
+          rotorMesh.castShadow = true;
+          rotorMesh.position.set(0, 1.28, 0.36);
+          mesh.add(rotorMesh);
+          this.animatedPropMeshes.push({
+            mesh: rotorMesh,
+            kind: 'rotor',
+            phase: ent.scaleSeed * Math.PI * 2,
+            baseY: 1.28,
+          });
+        }
+      }
 
       this.propGroup.add(mesh);
 
-      const isTree = ent.prefabId.endsWith('_tree');
-      this.animatedPropMeshes.push({
-        mesh,
-        kind: isTree ? 'tree' : isFloating ? 'float' : 'static',
-        phase: worldX * 0.8 + worldZ * 1.1,
-        baseY,
-      });
+      const isTree = ent.prefabId.endsWith('_tree') || ent.prefabId === 'reeds';
+      const kind = isTree
+        ? 'tree'
+        : ent.prefabId === 'lily_pad'
+        ? 'float'
+        : ent.prefabId === 'rowboat'
+        ? 'boat'
+        : 'static';
+
+      if (kind !== 'static') {
+        this.animatedPropMeshes.push({
+          mesh,
+          kind,
+          phase: worldX * 0.8 + worldZ * 1.1,
+          baseY,
+        });
+      }
 
       if (ent.prefabId === 'cottage') {
-        const warmLight = new THREE.PointLight('#ffaa4c', this.currentLighting.lanternGlowStrength * 3.4, 7.5, 1.6);
-        warmLight.position.set(worldX, baseY + 0.85, worldZ);
-        this.scene.add(warmLight);
-        this.cottageLanternLights.push(warmLight);
+        const chimneyOffset = new THREE.Vector3(0.3, 1.44, -0.22).applyAxisAngle(
+          new THREE.Vector3(0, 1, 0),
+          rotY
+        );
+        this.chimneyOrigins.push(new THREE.Vector3(worldX, baseY, worldZ).add(chimneyOffset));
+        this.addEveningGlowLight(worldX, baseY + 0.82, worldZ, '#ffaa4c', 3.4, 7.5);
+      } else if (ent.prefabId === 'lantern') {
+        this.addEveningGlowLight(worldX, baseY + 0.55, worldZ, '#ffbe5c', 2.4, 5.5);
+      } else if (ent.prefabId === 'lighthouse') {
+        this.addEveningGlowLight(worldX, baseY + 1.98, worldZ, '#ffe28a', 5.5, 13.0);
       }
     }
+  }
+
+  private addEveningGlowLight(
+    x: number,
+    y: number,
+    z: number,
+    hex: string,
+    maxInt: number,
+    dist: number
+  ): void {
+    const pl = new THREE.PointLight(hex, this.currentLighting.lanternGlowStrength * maxInt, dist, 1.5);
+    pl.position.set(x, y, z);
+    pl.userData.maxIntensity = maxInt;
+    this.scene.add(pl);
+    this.eveningPointLights.push(pl);
   }
 
   public pickWorldCell(ndcX: number, ndcY: number, world: ChunkedWorld): { wx: number; wz: number } | null {
@@ -370,12 +547,61 @@ export class SceneManager {
   }
 
   public renderFrame(elapsedSeconds: number): void {
+    const dt = Math.min(0.1, Math.max(0.001, elapsedSeconds - this.lastFrameTime));
+    this.lastFrameTime = elapsedSeconds;
+
     for (const item of this.animatedPropMeshes) {
       if (item.kind === 'tree') {
-        item.mesh.rotation.z = Math.sin(elapsedSeconds * 1.45 + item.phase) * 0.03;
-        item.mesh.rotation.x = Math.cos(elapsedSeconds * 1.15 + item.phase) * 0.022;
+        item.mesh.rotation.z = Math.sin(elapsedSeconds * 1.45 + item.phase) * 0.028;
+        item.mesh.rotation.x = Math.cos(elapsedSeconds * 1.15 + item.phase) * 0.02;
       } else if (item.kind === 'float') {
         item.mesh.position.y = item.baseY + Math.sin(elapsedSeconds * 1.8 + item.phase) * 0.016;
+      } else if (item.kind === 'boat') {
+        item.mesh.position.y = item.baseY + Math.sin(elapsedSeconds * 1.7 + item.phase) * 0.028;
+        item.mesh.rotation.z = Math.sin(elapsedSeconds * 1.3 + item.phase) * 0.055;
+      } else if (item.kind === 'rotor') {
+        item.mesh.rotation.z = -elapsedSeconds * 1.1 + item.phase;
+      }
+    }
+
+    // Animate circling coastal seagulls
+    for (let i = 0; i < this.seagullMeshes.length; i++) {
+      const gull = this.seagullMeshes[i];
+      const speed = 0.28 + i * 0.05;
+      const angle = elapsedSeconds * speed + i * 2.1;
+      const radius = 8.5 + i * 2.4;
+      const gx = Math.cos(angle) * radius;
+      const gz = Math.sin(angle) * (radius * 0.82);
+      const gy = 6.2 + i * 0.75 + Math.sin(elapsedSeconds * 1.4 + i) * 0.25;
+      gull.position.set(gx, gy, gz);
+      gull.rotation.y = -angle;
+      gull.rotation.z = 0.18 + Math.sin(elapsedSeconds * 4.5 + i) * 0.08;
+    }
+
+    // Animate cottage chimney voxel smoke puffs
+    if (this.chimneyOrigins.length > 0) {
+      for (let i = 0; i < this.smokePuffs.length; i++) {
+        const puff = this.smokePuffs[i];
+        puff.age += dt;
+        if (puff.age >= puff.lifetime) {
+          puff.age = 0;
+          const origin = this.chimneyOrigins[i % this.chimneyOrigins.length];
+          puff.origin.copy(origin);
+        }
+        const t = puff.age / puff.lifetime;
+        puff.mesh.visible = true;
+        puff.mesh.position.set(
+          puff.origin.x + t * 0.45 + Math.sin(elapsedSeconds * 1.5 + i) * 0.04,
+          puff.origin.y + t * 1.05,
+          puff.origin.z - t * 0.25
+        );
+        const s = 0.65 + t * 1.15;
+        puff.mesh.scale.set(s, s, s);
+        (puff.mesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(t * Math.PI) * 0.48;
+      }
+    } else {
+      for (const puff of this.smokePuffs) {
+        puff.mesh.visible = false;
       }
     }
 
@@ -393,6 +619,7 @@ export class SceneManager {
     this.atlasTexture.dispose();
     this.terrainMaterial.dispose();
     this.propMaterial.dispose();
+    this.ghostMaterial.dispose();
     this.waterSystem.dispose();
     this.composer.dispose();
     this.renderer.dispose();

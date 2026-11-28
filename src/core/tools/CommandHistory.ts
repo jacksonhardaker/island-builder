@@ -1,5 +1,5 @@
 import { ChunkedWorld } from '../world/ChunkedWorld';
-import { CellSnapshot } from '../world/types';
+import { CellSnapshot, PlacedEntity } from '../world/types';
 
 export interface CellDelta {
   wx: number;
@@ -8,13 +8,38 @@ export interface CellDelta {
   after: CellSnapshot;
 }
 
+export interface EntityDelta {
+  wx: number;
+  wz: number;
+  before: PlacedEntity | undefined;
+  after: PlacedEntity | undefined;
+}
+
 export interface WorldCommand {
   label: string;
   deltas: CellDelta[];
+  entityDeltas: EntityDelta[];
+}
+
+function cloneEntity(ent: PlacedEntity | undefined): PlacedEntity | undefined {
+  return ent ? { ...ent } : undefined;
+}
+
+function entitiesEqual(a: PlacedEntity | undefined, b: PlacedEntity | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id &&
+    a.prefabId === b.prefabId &&
+    a.wx === b.wx &&
+    a.wz === b.wz &&
+    a.rotationQuarterTurns === b.rotationQuarterTurns
+  );
 }
 
 export class StrokeRecorder {
-  private beforeSnapshots = new Map<string, { wx: number; wz: number; before: CellSnapshot }>();
+  private beforeCells = new Map<string, { wx: number; wz: number; before: CellSnapshot }>();
+  private beforeEntities = new Map<string, { wx: number; wz: number; before: PlacedEntity | undefined }>();
   private world: ChunkedWorld;
   public readonly label: string;
 
@@ -25,8 +50,8 @@ export class StrokeRecorder {
 
   public recordBefore(wx: number, wz: number): void {
     const key = `${wx},${wz}`;
-    if (!this.beforeSnapshots.has(key)) {
-      this.beforeSnapshots.set(key, {
+    if (!this.beforeCells.has(key)) {
+      this.beforeCells.set(key, {
         wx,
         wz,
         before: this.world.getCellSnapshot(wx, wz),
@@ -34,9 +59,20 @@ export class StrokeRecorder {
     }
   }
 
+  public recordEntityBefore(wx: number, wz: number): void {
+    const key = `${wx},${wz}`;
+    if (!this.beforeEntities.has(key)) {
+      this.beforeEntities.set(key, {
+        wx,
+        wz,
+        before: cloneEntity(this.world.getEntityAt(wx, wz)),
+      });
+    }
+  }
+
   public finalize(): WorldCommand | null {
     const deltas: CellDelta[] = [];
-    for (const entry of this.beforeSnapshots.values()) {
+    for (const entry of this.beforeCells.values()) {
       const after = this.world.getCellSnapshot(entry.wx, entry.wz);
       if (
         after.height !== entry.before.height ||
@@ -51,7 +87,23 @@ export class StrokeRecorder {
         });
       }
     }
-    return deltas.length > 0 ? { label: this.label, deltas } : null;
+
+    const entityDeltas: EntityDelta[] = [];
+    for (const entry of this.beforeEntities.values()) {
+      const after = cloneEntity(this.world.getEntityAt(entry.wx, entry.wz));
+      if (!entitiesEqual(entry.before, after)) {
+        entityDeltas.push({
+          wx: entry.wx,
+          wz: entry.wz,
+          before: entry.before,
+          after,
+        });
+      }
+    }
+
+    return deltas.length > 0 || entityDeltas.length > 0
+      ? { label: this.label, deltas, entityDeltas }
+      : null;
   }
 }
 
@@ -60,12 +112,12 @@ export class CommandHistory {
   private redoStack: WorldCommand[] = [];
   private readonly maxDepth: number;
 
-  constructor(maxDepth = 30) {
+  constructor(maxDepth = 40) {
     this.maxDepth = maxDepth;
   }
 
   public push(command: WorldCommand | null): void {
-    if (!command || command.deltas.length === 0) return;
+    if (!command || (command.deltas.length === 0 && command.entityDeltas.length === 0)) return;
     this.undoStack.push(command);
     if (this.undoStack.length > this.maxDepth) {
       this.undoStack.shift();
@@ -84,10 +136,21 @@ export class CommandHistory {
   public undo(world: ChunkedWorld): boolean {
     const cmd = this.undoStack.pop();
     if (!cmd) return false;
+
+    for (let i = cmd.entityDeltas.length - 1; i >= 0; i--) {
+      const ed = cmd.entityDeltas[i];
+      if (ed.before) {
+        world.setEntityAt(ed.before);
+      } else {
+        world.removeEntityAt(ed.wx, ed.wz);
+      }
+    }
+
     for (let i = cmd.deltas.length - 1; i >= 0; i--) {
       const d = cmd.deltas[i];
       world.setCell(d.wx, d.wz, d.before);
     }
+
     this.redoStack.push(cmd);
     return true;
   }
@@ -95,9 +158,19 @@ export class CommandHistory {
   public redo(world: ChunkedWorld): boolean {
     const cmd = this.redoStack.pop();
     if (!cmd) return false;
+
     for (const d of cmd.deltas) {
       world.setCell(d.wx, d.wz, d.after);
     }
+
+    for (const ed of cmd.entityDeltas) {
+      if (ed.after) {
+        world.setEntityAt(ed.after);
+      } else {
+        world.removeEntityAt(ed.wx, ed.wz);
+      }
+    }
+
     this.undoStack.push(cmd);
     return true;
   }
