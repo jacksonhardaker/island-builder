@@ -65,7 +65,7 @@ export class HudController {
   private activePrefabId: string | null = null;
   private activeRadius = 6;
   private activeSlotId = DEFAULT_SLOTS[0].slotId;
-  private graphicsQuality: GraphicsQuality = 'high';
+  private graphicsQuality: GraphicsQuality = 'performance';
   private rotationQuarter = 0;
   private milestonePopoverOpen = false;
   private saveModalOpen = false;
@@ -162,7 +162,7 @@ export class HudController {
           <div class="quality-section">
             <div class="quality-label-row">
               <span class="quality-heading">${renderGameIcon('sun', 'gi-icon gi-xs')} <span>Graphics &amp; Lighting</span></span>
-              <span class="quality-sub" id="quality-desc">3D PointLights &amp; crisp dynamic shadows</span>
+              <span class="quality-sub" id="quality-desc">60fps iPad mode (baked lightmap &amp; static shadows)</span>
             </div>
             <div class="quality-toggle" role="group" aria-label="Graphics quality">
               <button class="quality-btn ${this.graphicsQuality === 'high' ? 'active' : ''}" data-quality="high">High Quality</button>

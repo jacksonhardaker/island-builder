@@ -62,7 +62,7 @@ export class SceneManager {
   private readonly composer: TiltShiftComposer;
   private readonly atlasTexture: THREE.DataTexture;
 
-  private graphicsQuality: GraphicsQuality = 'high';
+  private graphicsQuality: GraphicsQuality = 'performance';
 
   // Fixed pool of real 3D PointLights for High Quality mode (constant count avoids shader recompilation!)
   private readonly pointLightPool: THREE.PointLight[] = [];
@@ -122,7 +122,7 @@ export class SceneManager {
   public cameraPolar = THREE.MathUtils.degToRad(50);
   public cameraAzimuth = THREE.MathUtils.degToRad(38);
 
-  constructor(canvas: HTMLCanvasElement, initialQuality: GraphicsQuality = 'high') {
+  constructor(canvas: HTMLCanvasElement, initialQuality: GraphicsQuality = 'performance') {
     this.graphicsQuality = initialQuality;
 
     this.renderer = new THREE.WebGLRenderer({

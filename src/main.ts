@@ -23,7 +23,7 @@ function loadSavedQuality(): GraphicsQuality {
   } catch {
     // ignore
   }
-  return 'high';
+  return 'performance';
 }
 
 function saveQuality(quality: GraphicsQuality): void {
