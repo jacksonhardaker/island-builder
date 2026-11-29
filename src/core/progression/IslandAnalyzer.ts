@@ -67,6 +67,9 @@ export function analyzeIsland(world: ChunkedWorld): IslandSnapshotMetrics {
     pier: 0,
     bridge: 0,
     light: 0,
+    timber_module: 0,
+    timber_room_unit: 0,
+    timber_roof: 0,
   };
 
   let hasHilltopBuilding = false;

@@ -1,4 +1,5 @@
 import { ChunkedWorld } from '../world/ChunkedWorld';
+import { MAX_STACK_LEVEL } from '../world/IslandChunk';
 import { CellSnapshot, PlacedEntity } from '../world/types';
 
 export interface CellDelta {
@@ -11,6 +12,7 @@ export interface CellDelta {
 export interface EntityDelta {
   wx: number;
   wz: number;
+  stackLevel: number;
   before: PlacedEntity | undefined;
   after: PlacedEntity | undefined;
 }
@@ -33,13 +35,18 @@ function entitiesEqual(a: PlacedEntity | undefined, b: PlacedEntity | undefined)
     a.prefabId === b.prefabId &&
     a.wx === b.wx &&
     a.wz === b.wz &&
-    a.rotationQuarterTurns === b.rotationQuarterTurns
+    a.rotationQuarterTurns === b.rotationQuarterTurns &&
+    (a.stackLevel ?? 0) === (b.stackLevel ?? 0) &&
+    (a.baseYSteps ?? -1) === (b.baseYSteps ?? -1)
   );
 }
 
 export class StrokeRecorder {
   private beforeCells = new Map<string, { wx: number; wz: number; before: CellSnapshot }>();
-  private beforeEntities = new Map<string, { wx: number; wz: number; before: PlacedEntity | undefined }>();
+  private beforeEntities = new Map<
+    string,
+    { wx: number; wz: number; stackLevel: number; before: PlacedEntity | undefined }
+  >();
   private world: ChunkedWorld;
   public readonly label: string;
 
@@ -59,14 +66,31 @@ export class StrokeRecorder {
     }
   }
 
-  public recordEntityBefore(wx: number, wz: number): void {
-    const key = `${wx},${wz}`;
-    if (!this.beforeEntities.has(key)) {
-      this.beforeEntities.set(key, {
-        wx,
-        wz,
-        before: cloneEntity(this.world.getEntityAt(wx, wz)),
-      });
+  public recordEntityBefore(wx: number, wz: number, stackLevel?: number): void {
+    if (stackLevel !== undefined) {
+      const key = `${wx},${wz},${stackLevel}`;
+      if (!this.beforeEntities.has(key)) {
+        this.beforeEntities.set(key, {
+          wx,
+          wz,
+          stackLevel,
+          before: cloneEntity(this.world.getEntityAt(wx, wz, stackLevel)),
+        });
+      }
+      return;
+    }
+
+    // Record all stack layers at (wx, wz) so any layer change/removal is captured cleanly
+    for (let layer = 0; layer <= MAX_STACK_LEVEL; layer++) {
+      const key = `${wx},${wz},${layer}`;
+      if (!this.beforeEntities.has(key)) {
+        this.beforeEntities.set(key, {
+          wx,
+          wz,
+          stackLevel: layer,
+          before: cloneEntity(this.world.getEntityAt(wx, wz, layer)),
+        });
+      }
     }
   }
 
@@ -90,11 +114,12 @@ export class StrokeRecorder {
 
     const entityDeltas: EntityDelta[] = [];
     for (const entry of this.beforeEntities.values()) {
-      const after = cloneEntity(this.world.getEntityAt(entry.wx, entry.wz));
+      const after = cloneEntity(this.world.getEntityAt(entry.wx, entry.wz, entry.stackLevel));
       if (!entitiesEqual(entry.before, after)) {
         entityDeltas.push({
           wx: entry.wx,
           wz: entry.wz,
+          stackLevel: entry.stackLevel,
           before: entry.before,
           after,
         });
@@ -142,7 +167,7 @@ export class CommandHistory {
       if (ed.before) {
         world.setEntityAt(ed.before);
       } else {
-        world.removeEntityAt(ed.wx, ed.wz);
+        world.removeEntityAt(ed.wx, ed.wz, ed.stackLevel);
       }
     }
 
@@ -167,7 +192,7 @@ export class CommandHistory {
       if (ed.after) {
         world.setEntityAt(ed.after);
       } else {
-        world.removeEntityAt(ed.wx, ed.wz);
+        world.removeEntityAt(ed.wx, ed.wz, ed.stackLevel);
       }
     }
 

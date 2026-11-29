@@ -11,8 +11,8 @@ import {
 } from './debug/VisualBenchmarkScene';
 import { GestureController } from './input/GestureController';
 import { GraphicsQuality, SceneManager } from './render/SceneManager';
-import { DEFAULT_SLOTS, IslandSaveStore, SavedIslandRecord } from './storage/IslandSaveStore';
-import { HudController } from './ui/HudController';
+import { IslandSaveStore, SavedIslandRecord } from './storage/IslandSaveStore';
+import { AppViewMode, HudController } from './ui/HudController';
 
 const QUALITY_STORAGE_KEY = 'pocket_atoll_graphics_quality_v1';
 
@@ -39,17 +39,23 @@ async function bootstrap(): Promise<void> {
   const hudRoot = document.getElementById('hud-root') as HTMLElement;
 
   const saveStore = new IslandSaveStore();
-  let activeSlotId = saveStore.getActiveSlotId();
-  let slotSpec = DEFAULT_SLOTS.find((s) => s.slotId === activeSlotId) ?? DEFAULT_SLOTS[0];
+  let islands = await saveStore.loadAllIslands();
+  const sharedMeta = saveStore.loadArchipelagoMeta();
 
-  const existingRecord = await saveStore.loadSlot(activeSlotId);
-  let world = existingRecord
-    ? ChunkedWorld.fromJSON(existingRecord.world)
-    : createStarterIsland(slotSpec.defaultSeed);
+  let activeSlotId = saveStore.getActiveSlotId();
+  let activeRecord = islands.find((s) => s.slotId === activeSlotId) ?? islands[0];
+  if (activeRecord) {
+    activeSlotId = activeRecord.slotId;
+    saveStore.setActiveSlotId(activeSlotId);
+  }
+
+  let world = activeRecord
+    ? ChunkedWorld.fromJSON(activeRecord.world)
+    : createStarterIsland(42);
 
   const progression = new ProgressionEngine(
-    existingRecord?.highestUnlockedTier ?? 0,
-    existingRecord?.sandboxMode ?? false
+    sharedMeta.highestUnlockedTier,
+    sharedMeta.sandboxMode
   );
   progression.restoreState(progression.getHighestUnlockedTier(), progression.isSandboxMode(), world);
 
@@ -57,41 +63,117 @@ async function bootstrap(): Promise<void> {
   const audio = new CozyAudioEngine();
   const initialQuality = loadSavedQuality();
   const sceneManager = new SceneManager(canvas, initialQuality);
-  if (existingRecord?.timeOfDay !== undefined) {
-    sceneManager.setTimeOfDay(existingRecord.timeOfDay);
-  }
-  sceneManager.syncWorld(world);
 
+  if (activeRecord?.timeOfDay !== undefined) {
+    sceneManager.setTimeOfDay(activeRecord.timeOfDay);
+  }
+
+  let appViewMode: AppViewMode = 'archipelago';
   let saveTimer: number | null = null;
-  const persistNow = async () => {
-    const spec = DEFAULT_SLOTS.find((s) => s.slotId === activeSlotId) ?? DEFAULT_SLOTS[0];
-    const record: SavedIslandRecord = {
-      slotId: activeSlotId,
-      name: spec.name,
+
+  const persistActiveIslandNow = async () => {
+    if (saveTimer !== null) {
+      window.clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    if (!activeSlotId) return;
+    const existing = islands.find((s) => s.slotId === activeSlotId);
+    if (!existing) return;
+
+    const updated: SavedIslandRecord = {
+      slotId: existing.slotId,
+      name: existing.name,
+      createdAt: existing.createdAt ?? existing.updatedAt,
       updatedAt: Date.now(),
       highestUnlockedTier: progression.getHighestUnlockedTier(),
       sandboxMode: progression.isSandboxMode(),
       timeOfDay: sceneManager.getTimeOfDay(),
       world: world.toJSON(),
     };
-    await saveStore.saveSlot(record);
+
+    const idx = islands.findIndex((s) => s.slotId === activeSlotId);
+    if (idx >= 0) islands[idx] = updated;
+    await saveStore.saveSlot(updated);
+    saveStore.saveArchipelagoMeta({
+      highestUnlockedTier: progression.getHighestUnlockedTier(),
+      sandboxMode: progression.isSandboxMode(),
+    });
   };
+
+  let hud!: HudController;
 
   const evaluateAndScheduleSave = (celebrateUnlocks = true) => {
     hud.syncHistoryState(history.canUndo(), history.canRedo());
     const { status, newlyUnlocked } = progression.evaluateWorld(world);
+
     if (newlyUnlocked.length > 0) {
-      sceneManager.syncWorld(world);
+      saveStore.saveArchipelagoMeta({
+        highestUnlockedTier: progression.getHighestUnlockedTier(),
+        sandboxMode: progression.isSandboxMode(),
+      });
+      if (appViewMode === 'island') {
+        sceneManager.syncWorld(world);
+      }
       if (celebrateUnlocks) {
         audio.playMilestoneChime();
       }
     }
     hud.syncProgression(status, celebrateUnlocks ? newlyUnlocked : []);
 
-    if (saveTimer !== null) window.clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => {
-      void persistNow();
-    }, 350);
+    if (appViewMode === 'island') {
+      if (saveTimer !== null) window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => {
+        void persistActiveIslandNow();
+      }, 350);
+    }
+  };
+
+  const refreshArchipelagoSceneAndLabels = () => {
+    sceneManager.showArchipelago(islands);
+    hud.setIslandsList(islands, activeSlotId);
+    hud.syncArchipelagoLabels(sceneManager.getArchipelagoScreenLabels());
+  };
+
+  const enterArchipelagoView = async () => {
+    if (appViewMode === 'island') {
+      await persistActiveIslandNow();
+    }
+    appViewMode = 'archipelago';
+    gestures.archipelagoMode = true;
+    hud.setViewMode('archipelago');
+    refreshArchipelagoSceneAndLabels();
+  };
+
+  const enterIslandView = async (slotId: string) => {
+    if (appViewMode === 'island' && activeSlotId && activeSlotId !== slotId) {
+      await persistActiveIslandNow();
+    }
+
+    const target = islands.find((s) => s.slotId === slotId);
+    if (!target) return;
+
+    activeSlotId = target.slotId;
+    saveStore.setActiveSlotId(activeSlotId);
+    world = ChunkedWorld.fromJSON(target.world);
+    progression.restoreState(
+      progression.getHighestUnlockedTier(),
+      progression.isSandboxMode(),
+      world
+    );
+
+    appViewMode = 'island';
+    gestures.archipelagoMode = false;
+    history.clear();
+    gestures.setWorld(world);
+
+    sceneManager.setTimeOfDay(target.timeOfDay ?? 0.33);
+    sceneManager.enterIslandEditMode(world, true);
+
+    hud.setIslandsList(islands, activeSlotId);
+    hud.setViewMode('island', target.name);
+    hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay(), target.name);
+    audio.playSculptNote(26, 'water');
+    evaluateAndScheduleSave(false);
   };
 
   const gestures = new GestureController({
@@ -102,9 +184,11 @@ async function bootstrap(): Promise<void> {
     audio,
     onWorldChanged: () => evaluateAndScheduleSave(true),
   });
+  gestures.onSelectArchipelagoIsland = (slotId) => {
+    void enterIslandView(slotId);
+  };
 
-  let customSeedCounter = 500;
-  const hud = new HudController(hudRoot, progression, {
+  hud = new HudController(hudRoot, progression, {
     onSelectViewportControl: (mode) => {
       gestures.mode = 'viewport';
       gestures.viewportMode = mode;
@@ -130,19 +214,25 @@ async function bootstrap(): Promise<void> {
     onToggleSandbox: () => {
       const next = !progression.isSandboxMode();
       progression.setSandboxMode(next, world);
-      sceneManager.syncWorld(world);
+      saveStore.saveArchipelagoMeta({
+        highestUnlockedTier: progression.getHighestUnlockedTier(),
+        sandboxMode: next,
+      });
+      if (appViewMode === 'island') {
+        sceneManager.syncWorld(world);
+      }
       audio.playSculptNote(next ? 34 : 22, 'smooth');
       evaluateAndScheduleSave(false);
     },
     onUndo: () => {
-      if (history.undo(world)) {
+      if (appViewMode === 'island' && history.undo(world)) {
         sceneManager.syncWorld(world);
         audio.playSculptNote(20, 'smooth');
         evaluateAndScheduleSave(false);
       }
     },
     onRedo: () => {
-      if (history.redo(world)) {
+      if (appViewMode === 'island' && history.redo(world)) {
         sceneManager.syncWorld(world);
         audio.playSculptNote(26, 'smooth');
         evaluateAndScheduleSave(false);
@@ -151,69 +241,112 @@ async function bootstrap(): Promise<void> {
     onToggleMute: () => audio.toggleMute(),
     onTimeOfDayChange: (t) => {
       sceneManager.setTimeOfDay(t);
-      evaluateAndScheduleSave(false);
+      if (appViewMode === 'island') {
+        evaluateAndScheduleSave(false);
+      }
     },
     onSelectGraphicsQuality: (quality) => {
       saveQuality(quality);
-      sceneManager.setGraphicsQuality(quality, world);
+      sceneManager.setGraphicsQuality(quality, appViewMode === 'island' ? world : undefined);
+      if (appViewMode === 'archipelago') {
+        hud.syncArchipelagoLabels(sceneManager.getArchipelagoScreenLabels());
+      }
     },
-    onSelectSaveSlot: async (slotId) => {
-      await persistNow();
-      activeSlotId = slotId;
-      saveStore.setActiveSlotId(slotId);
-      slotSpec = DEFAULT_SLOTS.find((s) => s.slotId === slotId) ?? DEFAULT_SLOTS[0];
-      const loaded = await saveStore.loadSlot(slotId);
-      world = loaded ? ChunkedWorld.fromJSON(loaded.world) : createStarterIsland(slotSpec.defaultSeed);
-      progression.restoreState(loaded?.highestUnlockedTier ?? 0, loaded?.sandboxMode ?? false, world);
-      const tod = loaded?.timeOfDay ?? 0.33;
-      sceneManager.setTimeOfDay(tod);
-      history.clear();
-      gestures.setWorld(world);
-      sceneManager.syncWorld(world);
-      hud.setActiveSlotVisual(slotId, tod);
-      evaluateAndScheduleSave(false);
+    onEnterArchipelagoView: () => {
+      void enterArchipelagoView();
     },
-    onResetCurrentSlot: () => {
-      customSeedCounter = (customSeedCounter * 1664525 + 1013904223) >>> 0;
-      world = createStarterIsland(customSeedCounter % 10000);
-      progression.restoreState(0, progression.isSandboxMode(), world);
-      history.clear();
-      gestures.setWorld(world);
-      sceneManager.syncWorld(world);
-      audio.playSculptNote(28, 'water');
-      evaluateAndScheduleSave(false);
+    onSelectSaveSlot: (slotId) => {
+      void enterIslandView(slotId);
+    },
+    onCreateNewIsland: async () => {
+      if (appViewMode === 'island') {
+        await persistActiveIslandNow();
+      }
+      const meta = {
+        highestUnlockedTier: progression.getHighestUnlockedTier(),
+        sandboxMode: progression.isSandboxMode(),
+      };
+      const created = IslandSaveStore.createNewIslandRecord(islands, meta);
+      const freshWorld = ChunkedWorld.fromJSON(created.world);
+      progression.restoreState(meta.highestUnlockedTier, meta.sandboxMode, freshWorld);
+      created.world = freshWorld.toJSON();
+
+      await saveStore.saveSlot(created);
+      islands.push(created);
+      hud.setIslandsList(islands, activeSlotId);
+      audio.playSculptNote(30, 'water');
+
+      if (appViewMode === 'archipelago') {
+        refreshArchipelagoSceneAndLabels();
+      } else {
+        await enterIslandView(created.slotId);
+      }
+    },
+    onDeleteIsland: async (slotId) => {
+      await saveStore.deleteIsland(slotId);
+      islands = islands.filter((s) => s.slotId !== slotId);
+      audio.playSculptNote(18, 'smooth');
+
+      if (islands.length === 0) {
+        activeSlotId = '';
+        await enterArchipelagoView();
+        return;
+      }
+
+      if (activeSlotId === slotId) {
+        activeSlotId = islands[0].slotId;
+        saveStore.setActiveSlotId(activeSlotId);
+        if (appViewMode === 'island') {
+          await enterIslandView(activeSlotId);
+          return;
+        }
+      }
+
+      hud.setIslandsList(islands, activeSlotId);
+      if (appViewMode === 'archipelago') {
+        refreshArchipelagoSceneAndLabels();
+      }
     },
     onExportIsland: () => {
-      const spec = DEFAULT_SLOTS.find((s) => s.slotId === activeSlotId) ?? DEFAULT_SLOTS[0];
+      const current = islands.find((s) => s.slotId === activeSlotId) ?? islands[0];
+      if (!current) return;
       saveStore.exportRecordAsJsonFile({
-        slotId: activeSlotId,
-        name: spec.name,
+        ...current,
         updatedAt: Date.now(),
         highestUnlockedTier: progression.getHighestUnlockedTier(),
         sandboxMode: progression.isSandboxMode(),
         timeOfDay: sceneManager.getTimeOfDay(),
-        world: world.toJSON(),
+        world: appViewMode === 'island' ? world.toJSON() : current.world,
       });
     },
     onImportIslandFile: async (file) => {
       const text = await file.text();
-      const spec = DEFAULT_SLOTS.find((s) => s.slotId === activeSlotId) ?? DEFAULT_SLOTS[0];
-      const imported = IslandSaveStore.parseImportedJson(text, activeSlotId, spec.name);
+      const newId = `island_${Date.now()}_imp`;
+      const fallbackName = IslandSaveStore.pickNextIslandName(islands);
+      const imported = IslandSaveStore.parseImportedJson(text, newId, fallbackName);
       if (!imported) return;
-      world = ChunkedWorld.fromJSON(imported.world);
-      progression.restoreState(imported.highestUnlockedTier, imported.sandboxMode, world);
-      sceneManager.setTimeOfDay(imported.timeOfDay);
-      history.clear();
-      gestures.setWorld(world);
-      sceneManager.syncWorld(world);
-      hud.setActiveSlotVisual(activeSlotId, imported.timeOfDay);
-      evaluateAndScheduleSave(false);
+
+      if (imported.highestUnlockedTier > progression.getHighestUnlockedTier()) {
+        progression.restoreState(imported.highestUnlockedTier, progression.isSandboxMode(), world);
+        saveStore.saveArchipelagoMeta({
+          highestUnlockedTier: imported.highestUnlockedTier,
+          sandboxMode: progression.isSandboxMode() || imported.sandboxMode,
+        });
+      }
+      await saveStore.saveSlot(imported);
+      islands.push(imported);
+      await enterIslandView(imported.slotId);
     },
   });
 
-  hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay());
+  hud.setIslandsList(islands, activeSlotId);
   hud.setGraphicsQualityVisual(initialQuality);
   evaluateAndScheduleSave(false);
+
+  // Launch onto the angled Archipelago view by default!
+  gestures.archipelagoMode = true;
+  hud.setViewMode('archipelago');
+  refreshArchipelagoSceneAndLabels();
 
   // Optional deterministic visual & performance benchmark hook (?bench=heavy_dusk&freeze=1&quality=high)
   const params = new URLSearchParams(window.location.search);
@@ -228,19 +361,28 @@ async function bootstrap(): Promise<void> {
   let benchLogged = false;
 
   if (benchPreset) {
+    appViewMode = 'island';
+    gestures.archipelagoMode = false;
+    hud.setViewMode('island', 'Benchmark Atoll');
     const applied = applyBenchmarkPreset(benchPreset, sceneManager);
     world = applied.world;
     benchSyncMs = applied.syncWorldMs;
     gestures.setWorld(world);
-    hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay());
+    hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay(), 'Benchmark Atoll');
     if (params.get('hidehud') === '1') {
       hudRoot.style.display = 'none';
     }
   }
 
-  window.addEventListener('resize', () => sceneManager.handleResize());
+  window.addEventListener('resize', () => {
+    sceneManager.handleResize();
+    if (appViewMode === 'archipelago') {
+      refreshArchipelagoSceneAndLabels();
+    }
+  });
 
   window.addEventListener('keydown', (e) => {
+    if (appViewMode !== 'island') return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       if (e.shiftKey) {
@@ -252,30 +394,25 @@ async function bootstrap(): Promise<void> {
         sceneManager.syncWorld(world);
         evaluateAndScheduleSave(false);
       }
-    } else if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey) {
+    } else if (e.key.toLowerCase() === 'r') {
       const q = gestures.rotatePlacementClockwise();
       hud.syncRotationAngle(q);
     }
   });
 
-  const startTime = performance.now();
-  let frameCounter = 0;
-  const animate = (now: number) => {
-    const elapsedSeconds = freezeTime ? 4.2 : (now - startTime) * 0.001;
-    sceneManager.renderFrame(elapsedSeconds);
-    frameCounter++;
-    if (benchPreset && !benchLogged && frameCounter === 4) {
-      benchLogged = true;
-      const report = collectBenchmarkMetrics(benchPreset, world, sceneManager, benchSyncMs);
-      console.info('[BENCH_METRICS]', JSON.stringify(report));
-      let scriptTag = document.getElementById('bench-metrics') as HTMLScriptElement | null;
-      if (!scriptTag) {
-        scriptTag = document.createElement('script');
-        scriptTag.id = 'bench-metrics';
-        scriptTag.type = 'application/ld+json';
-        document.head.appendChild(scriptTag);
+  let frameCount = 0;
+  const animate = (nowMs: number) => {
+    const tSec = freezeTime ? 12.4 : nowMs * 0.001;
+    sceneManager.renderFrame(tSec);
+
+    if (benchPreset && !benchLogged) {
+      frameCount++;
+      if (frameCount === 12) {
+        benchLogged = true;
+        const metrics = collectBenchmarkMetrics(benchPreset, world, sceneManager, benchSyncMs);
+        (window as unknown as Record<string, unknown>).__BENCH_RESULT__ = metrics;
+        console.log('BENCH_RESULT_JSON:', JSON.stringify(metrics));
       }
-      scriptTag.textContent = JSON.stringify(report);
     }
     requestAnimationFrame(animate);
   };

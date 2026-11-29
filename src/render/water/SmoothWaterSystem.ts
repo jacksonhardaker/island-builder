@@ -423,6 +423,19 @@ export class SmoothWaterSystem {
     u.uFoamColor.value.copy(lighting.foamColor);
   }
 
+  /**
+   * O(1) water depth query in 0.125u height-steps below SEA_LEVEL_STEPS.
+   * Positive = underwater ocean/shoal depth; <= 0 = dry land at or above sea level.
+   */
+  public sampleOceanDepthStepsAtWorld(worldX: number, worldZ: number): number {
+    const tx = Math.floor(worldX / BLOCK_WORLD_SIZE) + HALF_TEX_CELLS;
+    const tz = Math.floor(worldZ / BLOCK_WORLD_SIZE) + HALF_TEX_CELLS;
+    if (tx < 0 || tx >= TERRAIN_TEX_SIZE || tz < 0 || tz >= TERRAIN_TEX_SIZE) {
+      return SEA_LEVEL_STEPS;
+    }
+    return SEA_LEVEL_STEPS - this.heightGrid[tz * TERRAIN_TEX_SIZE + tx];
+  }
+
   public dispose(): void {
     this.oceanMesh.geometry.dispose();
     this.pondMesh?.geometry.dispose();

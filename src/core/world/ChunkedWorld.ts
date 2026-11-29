@@ -1,4 +1,4 @@
-import { IslandChunk } from './IslandChunk';
+import { IslandChunk, MAX_STACK_LEVEL } from './IslandChunk';
 import {
   CellSnapshot,
   CHUNK_SIZE,
@@ -181,31 +181,89 @@ export class ChunkedWorld {
     }
   }
 
-  public getEntityAt(wx: number, wz: number): PlacedEntity | undefined {
-    const { cx, cz, index } = ChunkedWorld.worldToChunkCoords(wx, wz);
+  public getEntityAt(wx: number, wz: number, stackLevel?: number): PlacedEntity | undefined {
+    const { cx, cz, lx, lz } = ChunkedWorld.worldToChunkCoords(wx, wz);
     const chunk = this.chunks.get(ChunkedWorld.chunkKey(cx, cz));
-    return chunk?.entities.get(index);
+    if (!chunk) return undefined;
+    if (stackLevel !== undefined) {
+      return chunk.entities.get(IslandChunk.entityKey(lx, lz, stackLevel));
+    }
+    for (let layer = MAX_STACK_LEVEL; layer >= 0; layer--) {
+      const ent = chunk.entities.get(IslandChunk.entityKey(lx, lz, layer));
+      if (ent) return ent;
+    }
+    return undefined;
+  }
+
+  public getEntitiesAt(wx: number, wz: number): PlacedEntity[] {
+    const { cx, cz, lx, lz } = ChunkedWorld.worldToChunkCoords(wx, wz);
+    const chunk = this.chunks.get(ChunkedWorld.chunkKey(cx, cz));
+    if (!chunk) return [];
+    const out: PlacedEntity[] = [];
+    for (let layer = 0; layer <= MAX_STACK_LEVEL; layer++) {
+      const ent = chunk.entities.get(IslandChunk.entityKey(lx, lz, layer));
+      if (ent) out.push(ent);
+    }
+    return out;
   }
 
   public setEntityAt(entity: PlacedEntity): void {
-    const { cx, cz, index } = ChunkedWorld.worldToChunkCoords(entity.wx, entity.wz);
+    const { cx, cz, lx, lz } = ChunkedWorld.worldToChunkCoords(entity.wx, entity.wz);
     const chunk = this.getOrCreateChunk(cx, cz);
-    chunk.entities.set(index, { ...entity });
+    const layer = entity.stackLevel ?? 0;
+    chunk.entities.set(IslandChunk.entityKey(lx, lz, layer), { ...entity, stackLevel: layer });
     chunk.dirty = true;
     this.versionCounter++;
   }
 
-  public removeEntityAt(wx: number, wz: number): PlacedEntity | undefined {
-    const { cx, cz, index } = ChunkedWorld.worldToChunkCoords(wx, wz);
+  public removeEntityAt(wx: number, wz: number, stackLevel?: number): PlacedEntity | undefined {
+    const { cx, cz, lx, lz } = ChunkedWorld.worldToChunkCoords(wx, wz);
     const chunk = this.chunks.get(ChunkedWorld.chunkKey(cx, cz));
     if (!chunk) return undefined;
-    const existing = chunk.entities.get(index);
-    if (existing) {
-      chunk.entities.delete(index);
+
+    if (stackLevel !== undefined) {
+      const key = IslandChunk.entityKey(lx, lz, stackLevel);
+      const existing = chunk.entities.get(key);
+      if (existing) {
+        chunk.entities.delete(key);
+        chunk.dirty = true;
+        this.versionCounter++;
+      }
+      return existing;
+    }
+
+    // When stackLevel is omitted, pop topmost entity (or ground entity when only layer 0 exists)
+    for (let layer = MAX_STACK_LEVEL; layer >= 0; layer--) {
+      const key = IslandChunk.entityKey(lx, lz, layer);
+      const existing = chunk.entities.get(key);
+      if (existing) {
+        chunk.entities.delete(key);
+        chunk.dirty = true;
+        this.versionCounter++;
+        return existing;
+      }
+    }
+    return undefined;
+  }
+
+  public clearAllEntitiesAt(wx: number, wz: number): PlacedEntity[] {
+    const { cx, cz, lx, lz } = ChunkedWorld.worldToChunkCoords(wx, wz);
+    const chunk = this.chunks.get(ChunkedWorld.chunkKey(cx, cz));
+    if (!chunk) return [];
+    const removed: PlacedEntity[] = [];
+    for (let layer = 0; layer <= MAX_STACK_LEVEL; layer++) {
+      const key = IslandChunk.entityKey(lx, lz, layer);
+      const ent = chunk.entities.get(key);
+      if (ent) {
+        chunk.entities.delete(key);
+        removed.push(ent);
+      }
+    }
+    if (removed.length > 0) {
       chunk.dirty = true;
       this.versionCounter++;
     }
-    return existing;
+    return removed;
   }
 
   public removeEntitiesInRadius(centerWx: number, centerWz: number, radiusCells: number): void {

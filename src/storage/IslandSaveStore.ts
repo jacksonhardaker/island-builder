@@ -1,13 +1,20 @@
+import { createStarterIsland } from '../core/world/WorldGenerator';
 import { SerializedWorld } from '../core/world/types';
 
 export interface SavedIslandRecord {
   slotId: string;
   name: string;
+  createdAt?: number;
   updatedAt: number;
   highestUnlockedTier: number;
   sandboxMode: boolean;
   timeOfDay: number;
   world: SerializedWorld;
+}
+
+export interface ArchipelagoMeta {
+  highestUnlockedTier: number;
+  sandboxMode: boolean;
 }
 
 export const DEFAULT_SLOTS: ReadonlyArray<{ slotId: string; name: string; defaultSeed: number }> = [
@@ -16,31 +23,129 @@ export const DEFAULT_SLOTS: ReadonlyArray<{ slotId: string; name: string; defaul
   { slotId: 'slot_3', name: 'Breezy Bluff', defaultSeed: 277 },
 ];
 
+export const ISLAND_NAME_POOL: ReadonlyArray<string> = [
+  'Sunlit Atoll',
+  'Coral Lagoon',
+  'Breezy Bluff',
+  'Whispering Cove',
+  'Cedar Cay',
+  'Lantern Shoal',
+  'Misty Haven',
+  'Starlight Reef',
+  'Driftwood Key',
+  'Amber Sandbar',
+  'Seaglass Isle',
+  'Willow Atoll',
+  'Pebble Reach',
+  'Clover Holm',
+  'Halcyon Spit',
+  'Saffron Skerry',
+];
+
 const DB_NAME = 'pocket_atoll_db_v2';
 const STORE_NAME = 'island_slots';
 const ACTIVE_SLOT_KEY = 'pocket_atoll_active_slot_v2';
+const FALLBACK_INDEX_KEY = 'pocket_atoll_slot_ids_v3';
+const ARCHIPELAGO_META_KEY = 'pocket_atoll_archipelago_meta_v1';
+
+const memoryStorageFallback = new Map<string, string>();
+
+function storageGet(key: string): string | null {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(key);
+    }
+  } catch {
+    // ignore
+  }
+  return memoryStorageFallback.get(key) ?? null;
+}
+
+function storageSet(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, value);
+      return;
+    }
+  } catch {
+    // ignore
+  }
+  memoryStorageFallback.set(key, value);
+}
+
+function storageRemove(key: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(key);
+      return;
+    }
+  } catch {
+    // ignore
+  }
+  memoryStorageFallback.delete(key);
+}
 
 export class IslandSaveStore {
   private dbPromise: Promise<IDBDatabase | null> | null = null;
 
   public getActiveSlotId(): string {
-    try {
-      const saved = localStorage.getItem(ACTIVE_SLOT_KEY);
-      if (saved && DEFAULT_SLOTS.some((s) => s.slotId === saved)) {
-        return saved;
-      }
-    } catch {
-      // ignore
+    const saved = storageGet(ACTIVE_SLOT_KEY);
+    if (saved && saved.trim().length > 0) {
+      return saved;
     }
     return DEFAULT_SLOTS[0].slotId;
   }
 
   public setActiveSlotId(slotId: string): void {
+    storageSet(ACTIVE_SLOT_KEY, slotId);
+  }
+
+  public loadArchipelagoMeta(): ArchipelagoMeta {
     try {
-      localStorage.setItem(ACTIVE_SLOT_KEY, slotId);
+      const raw = storageGet(ARCHIPELAGO_META_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ArchipelagoMeta>;
+        return {
+          highestUnlockedTier:
+            typeof parsed.highestUnlockedTier === 'number'
+              ? Math.max(0, Math.min(4, Math.floor(parsed.highestUnlockedTier)))
+              : 0,
+          sandboxMode: Boolean(parsed.sandboxMode),
+        };
+      }
     } catch {
       // ignore
     }
+    return { highestUnlockedTier: 0, sandboxMode: false };
+  }
+
+  public saveArchipelagoMeta(meta: ArchipelagoMeta): void {
+    storageSet(
+      ARCHIPELAGO_META_KEY,
+      JSON.stringify({
+        highestUnlockedTier: Math.max(0, Math.min(4, Math.floor(meta.highestUnlockedTier))),
+        sandboxMode: Boolean(meta.sandboxMode),
+      })
+    );
+  }
+
+  private getFallbackSlotIds(): string[] {
+    try {
+      const raw = storageGet(FALLBACK_INDEX_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          return arr.filter((x): x is string => typeof x === 'string');
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_SLOTS.map((s) => s.slotId);
+  }
+
+  private setFallbackSlotIds(ids: string[]): void {
+    storageSet(FALLBACK_INDEX_KEY, JSON.stringify(Array.from(new Set(ids))));
   }
 
   private openDb(): Promise<IDBDatabase | null> {
@@ -68,6 +173,128 @@ export class IslandSaveStore {
     return this.dbPromise;
   }
 
+  public async loadAllIslands(): Promise<SavedIslandRecord[]> {
+    const byId = new Map<string, SavedIslandRecord>();
+    const db = await this.openDb();
+
+    if (db) {
+      const dbRecords = await new Promise<SavedIslandRecord[]>((resolve) => {
+        try {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).getAll();
+          req.onsuccess = () => resolve((req.result as SavedIslandRecord[]) ?? []);
+          req.onerror = () => resolve([]);
+        } catch {
+          resolve([]);
+        }
+      });
+      for (const rec of dbRecords) {
+        if (rec && rec.slotId && rec.world?.version === 2) {
+          byId.set(rec.slotId, rec);
+        }
+      }
+    }
+
+    // Merge any localStorage fallback records (including legacy slot_1..3)
+    const candidateIds = new Set<string>([
+      ...this.getFallbackSlotIds(),
+      ...DEFAULT_SLOTS.map((s) => s.slotId),
+    ]);
+    for (const id of candidateIds) {
+      if (byId.has(id)) continue;
+      try {
+        const raw = storageGet(`pocket_atoll_fallback_${id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as SavedIslandRecord;
+          if (parsed?.slotId && parsed.world?.version === 2) {
+            byId.set(parsed.slotId, parsed);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    let list = Array.from(byId.values());
+
+    // Normalize createdAt so island archipelago positions stay stable across edits
+    list.forEach((rec, idx) => {
+      if (typeof rec.createdAt !== 'number') {
+        const legacyIdx = DEFAULT_SLOTS.findIndex((s) => s.slotId === rec.slotId);
+        rec.createdAt = legacyIdx >= 0 ? 1000 + legacyIdx : rec.updatedAt - (list.length - idx);
+      }
+    });
+
+    list.sort((a, b) => (a.createdAt ?? a.updatedAt) - (b.createdAt ?? b.updatedAt));
+
+    // Sync shared archipelago progression across any pre-existing islands
+    const meta = this.loadArchipelagoMeta();
+    let maxTier = meta.highestUnlockedTier;
+    let anySandbox = meta.sandboxMode;
+    for (const rec of list) {
+      if (rec.highestUnlockedTier > maxTier) maxTier = rec.highestUnlockedTier;
+      if (rec.sandboxMode) anySandbox = true;
+    }
+    if (maxTier !== meta.highestUnlockedTier || anySandbox !== meta.sandboxMode) {
+      this.saveArchipelagoMeta({ highestUnlockedTier: maxTier, sandboxMode: anySandbox });
+    }
+
+    // First-ever launch: seed 1 starter island so the archipelago has a welcoming home atoll
+    if (list.length === 0) {
+      const starter = IslandSaveStore.createNewIslandRecord([], {
+        highestUnlockedTier: maxTier,
+        sandboxMode: anySandbox,
+      }, 42);
+      starter.slotId = 'slot_1';
+      starter.name = 'Sunlit Atoll';
+      await this.saveSlot(starter);
+      list = [starter];
+    }
+
+    this.setFallbackSlotIds(list.map((r) => r.slotId));
+    return list;
+  }
+
+  public static pickNextIslandName(existingIslands: ReadonlyArray<{ name: string }>): string {
+    const used = new Set(existingIslands.map((i) => i.name.toLowerCase()));
+    for (const candidate of ISLAND_NAME_POOL) {
+      if (!used.has(candidate.toLowerCase())) {
+        return candidate;
+      }
+    }
+    const cycle = ISLAND_NAME_POOL[existingIslands.length % ISLAND_NAME_POOL.length];
+    const num = Math.floor(existingIslands.length / ISLAND_NAME_POOL.length) + 2;
+    return `${cycle} ${num}`;
+  }
+
+  public static createNewIslandRecord(
+    existingIslands: ReadonlyArray<{ name: string }>,
+    sharedMeta: ArchipelagoMeta,
+    customSeed?: number,
+    customName?: string
+  ): SavedIslandRecord {
+    const now = Date.now();
+    const randSuffix = Math.floor(Math.random() * 1_000_000)
+      .toString(36)
+      .padStart(4, '0');
+    const seed =
+      customSeed ??
+      (((now * 1664525 + existingIslands.length * 1013904223 + Math.floor(Math.random() * 99991)) >>> 0) % 99991) + 17;
+    const name = customName?.trim() || IslandSaveStore.pickNextIslandName(existingIslands);
+    const world = createStarterIsland(seed);
+
+    return {
+      slotId: `island_${now}_${randSuffix}`,
+      name,
+      createdAt: now,
+      updatedAt: now,
+      highestUnlockedTier: sharedMeta.highestUnlockedTier,
+      sandboxMode: sharedMeta.sandboxMode,
+      timeOfDay: 0.33,
+      world: world.toJSON(),
+    };
+  }
+
   public async loadSlot(slotId: string): Promise<SavedIslandRecord | null> {
     const db = await this.openDb();
     if (db) {
@@ -86,9 +313,8 @@ export class IslandSaveStore {
       }
     }
 
-    // Fallback to localStorage
     try {
-      const raw = localStorage.getItem(`pocket_atoll_fallback_${slotId}`);
+      const raw = storageGet(`pocket_atoll_fallback_${slotId}`);
       if (raw) {
         const parsed = JSON.parse(raw) as SavedIslandRecord;
         if (parsed?.world?.version === 2) return parsed;
@@ -100,12 +326,22 @@ export class IslandSaveStore {
   }
 
   public async saveSlot(record: SavedIslandRecord): Promise<void> {
+    const normalized: SavedIslandRecord = {
+      ...record,
+      createdAt: record.createdAt ?? record.updatedAt,
+    };
+    const ids = this.getFallbackSlotIds();
+    if (!ids.includes(normalized.slotId)) {
+      ids.push(normalized.slotId);
+      this.setFallbackSlotIds(ids);
+    }
+
     const db = await this.openDb();
     if (db) {
       await new Promise<void>((resolve) => {
         try {
           const tx = db.transaction(STORE_NAME, 'readwrite');
-          tx.objectStore(STORE_NAME).put(record);
+          tx.objectStore(STORE_NAME).put(normalized);
           tx.oncomplete = () => resolve();
           tx.onerror = () => resolve();
         } catch {
@@ -115,10 +351,27 @@ export class IslandSaveStore {
       return;
     }
 
-    try {
-      localStorage.setItem(`pocket_atoll_fallback_${record.slotId}`, JSON.stringify(record));
-    } catch {
-      // ignore
+    storageSet(`pocket_atoll_fallback_${normalized.slotId}`, JSON.stringify(normalized));
+  }
+
+  public async deleteIsland(slotId: string): Promise<void> {
+    const ids = this.getFallbackSlotIds().filter((id) => id !== slotId);
+    this.setFallbackSlotIds(ids);
+
+    storageRemove(`pocket_atoll_fallback_${slotId}`);
+
+    const db = await this.openDb();
+    if (db) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).delete(slotId);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
     }
   }
 
@@ -135,26 +388,37 @@ export class IslandSaveStore {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  public static parseImportedJson(rawJson: string, targetSlotId: string, fallbackName: string): SavedIslandRecord | null {
+  public static parseImportedJson(
+    rawJson: string,
+    targetSlotId: string,
+    fallbackName: string
+  ): SavedIslandRecord | null {
     try {
-      const parsed = JSON.parse(rawJson) as Partial<SavedIslandRecord> & { version?: number; chunks?: unknown[] };
+      const parsed = JSON.parse(rawJson) as Partial<SavedIslandRecord> & {
+        version?: number;
+        chunks?: unknown[];
+      };
       if (parsed.world && parsed.world.version === 2 && Array.isArray(parsed.world.chunks)) {
+        const now = Date.now();
         return {
           slotId: targetSlotId,
           name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : fallbackName,
-          updatedAt: Date.now(),
-          highestUnlockedTier: typeof parsed.highestUnlockedTier === 'number' ? parsed.highestUnlockedTier : 0,
+          createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : now,
+          updatedAt: now,
+          highestUnlockedTier:
+            typeof parsed.highestUnlockedTier === 'number' ? parsed.highestUnlockedTier : 0,
           sandboxMode: Boolean(parsed.sandboxMode),
           timeOfDay: typeof parsed.timeOfDay === 'number' ? parsed.timeOfDay : 0.33,
           world: parsed.world,
         };
       }
-      // Also accept bare SerializedWorld JSON
       if (parsed.version === 2 && Array.isArray(parsed.chunks)) {
+        const now = Date.now();
         return {
           slotId: targetSlotId,
           name: fallbackName,
-          updatedAt: Date.now(),
+          createdAt: now,
+          updatedAt: now,
           highestUnlockedTier: 0,
           sandboxMode: false,
           timeOfDay: 0.33,

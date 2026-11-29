@@ -206,12 +206,12 @@ export class TerrainBrushSession {
           if (nextH !== curH) {
             this.recorder.recordBefore(wx, wz);
             const ent = this.world.getEntityAt(wx, wz);
-            if (ent && nextH < SEA_LEVEL_STEPS && ent.prefabId !== 'wood_bridge' && ent.prefabId !== 'rowboat') {
+            if (ent && nextH < SEA_LEVEL_STEPS && ent.prefabId !== 'wood_bridge' && ent.prefabId !== 'rowboat' && ent.prefabId !== 'timber_arch' && ent.prefabId !== 'timber_deck') {
               this.recorder.recordEntityBefore(wx, wz);
-              this.world.removeEntityAt(wx, wz);
+              this.world.clearAllEntitiesAt(wx, wz);
             } else if (ent && nextH >= SEA_LEVEL_STEPS && (ent.prefabId === 'wood_bridge' || ent.prefabId === 'lily_pad' || ent.prefabId === 'rowboat')) {
               this.recorder.recordEntityBefore(wx, wz);
-              this.world.removeEntityAt(wx, wz);
+              this.world.clearAllEntitiesAt(wx, wz);
             }
             this.world.setCell(wx, wz, {
               height: nextH,
@@ -360,9 +360,9 @@ export class TerrainBrushSession {
           if (nextH !== h || curMat !== SurfaceMaterial.PondBed || curW !== SEA_LEVEL_STEPS) {
             this.recorder.recordBefore(wx, wz);
             const ent = this.world.getEntityAt(wx, wz);
-            if (ent && ent.prefabId !== 'lily_pad' && ent.prefabId !== 'wood_bridge' && ent.prefabId !== 'rowboat') {
+            if (ent && ent.prefabId !== 'lily_pad' && ent.prefabId !== 'wood_bridge' && ent.prefabId !== 'rowboat' && ent.prefabId !== 'timber_arch' && ent.prefabId !== 'timber_deck') {
               this.recorder.recordEntityBefore(wx, wz);
-              this.world.removeEntityAt(wx, wz);
+              this.world.clearAllEntitiesAt(wx, wz);
             }
             this.world.setCell(wx, wz, {
               height: nextH,
@@ -475,9 +475,9 @@ export class TerrainBrushSession {
       if (nextH !== curH || curW !== targetWaterLevel || curMat !== SurfaceMaterial.PondBed) {
         this.recorder.recordBefore(wx, wz);
         const ent = this.world.getEntityAt(wx, wz);
-        if (ent && ent.prefabId !== 'lily_pad' && ent.prefabId !== 'wood_bridge' && ent.prefabId !== 'rowboat') {
+        if (ent && ent.prefabId !== 'lily_pad' && ent.prefabId !== 'wood_bridge' && ent.prefabId !== 'rowboat' && ent.prefabId !== 'timber_arch' && ent.prefabId !== 'timber_deck') {
           this.recorder.recordEntityBefore(wx, wz);
-          this.world.removeEntityAt(wx, wz);
+          this.world.clearAllEntitiesAt(wx, wz);
         }
         this.world.setCell(wx, wz, {
           height: nextH,

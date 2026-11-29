@@ -62,6 +62,15 @@ const ICON_NAMES = [
   'moon',
   'move',
   'magnifying-glass',
+  'treasure-map',
+  'trash-can',
+  'wood-cabin',
+  'wooden-door',
+  'wood-beam',
+  'planks',
+  '3d-stairs',
+  'barn',
+  'hut',
 ];
 
 const width = iconSet.width || 512;

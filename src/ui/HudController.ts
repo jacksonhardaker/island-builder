@@ -3,12 +3,22 @@ import { ProgressionEngine, ProgressionStatus } from '../core/progression/Progre
 import { SculptToolId } from '../core/tools/TerrainSculptor';
 import { ViewportControlMode } from '../input/GestureController';
 import { TIME_PRESETS } from '../render/lighting/TimeOfDayPresets';
-import { PREFAB_CATALOG, PrefabMetadata } from '../render/prefabs/PrefabCatalog';
+import { BuildSubCategory, PREFAB_CATALOG, PrefabMetadata } from '../render/prefabs/PrefabCatalog';
 import { GraphicsQuality } from '../render/SceneManager';
-import { DEFAULT_SLOTS } from '../storage/IslandSaveStore';
+import { SavedIslandRecord } from '../storage/IslandSaveStore';
 import { GameIconName, renderGameIcon } from './GameIcons';
 
 export type DockCategory = 'sculpt' | 'paint' | 'flora' | 'buildings';
+export type AppViewMode = 'archipelago' | 'island';
+
+export interface ArchipelagoLabelSpec {
+  slotId: string;
+  name: string;
+  highestUnlockedTier: number;
+  xPx: number;
+  yPx: number;
+  visible: boolean;
+}
 
 export interface HudCallbacks {
   onSelectViewportControl: (mode: ViewportControlMode) => void;
@@ -22,8 +32,10 @@ export interface HudCallbacks {
   onToggleMute: () => boolean;
   onTimeOfDayChange: (t: number) => void;
   onSelectGraphicsQuality: (quality: GraphicsQuality) => void;
+  onEnterArchipelagoView: () => void;
   onSelectSaveSlot: (slotId: string) => void;
-  onResetCurrentSlot: () => void;
+  onCreateNewIsland: () => void;
+  onDeleteIsland: (slotId: string) => void;
   onExportIsland: () => void;
   onImportIslandFile: (file: File) => void;
 }
@@ -71,13 +83,17 @@ export class HudController {
   private readonly progression: ProgressionEngine;
   private readonly callbacks: HudCallbacks;
 
+  private viewMode: AppViewMode = 'archipelago';
   private activeCategory: DockCategory = 'sculpt';
+  private activeBuildSubCategory: BuildSubCategory = 'structures';
   private activeMode: 'viewport' | 'brush' | 'prefab' = 'viewport';
   private activeViewportMode: ViewportControlMode | null = 'orbit';
   private activeBrushTool: SculptToolId = 'raise';
   private activePrefabId: string | null = null;
   private activeRadius = 6;
-  private activeSlotId = DEFAULT_SLOTS[0].slotId;
+  private activeSlotId = '';
+  private islandsList: SavedIslandRecord[] = [];
+  private pendingDeleteSlotId: string | null = null;
   private graphicsQuality: GraphicsQuality = 'performance';
   private rotationQuarter = 0;
   private milestonePopoverOpen = false;
@@ -87,6 +103,8 @@ export class HudController {
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
+  private archipelagoBtn!: HTMLButtonElement;
+  private brandTitleEl!: HTMLElement;
   private sandboxBtn!: HTMLButtonElement;
   private milestoneBtn!: HTMLButtonElement;
   private milestonePopover!: HTMLElement;
@@ -96,7 +114,12 @@ export class HudController {
   private hintBanner!: HTMLElement;
   private sizeGroup!: HTMLElement;
   private rotateBtn!: HTMLButtonElement;
+  private buildSubRow!: HTMLElement;
   private dockItemsRow!: HTMLElement;
+  private viewportRail!: HTMLElement;
+  private hudBottom!: HTMLElement;
+  private archipelagoLabelsLayer!: HTMLElement;
+  private archipelagoFooter!: HTMLElement;
 
   constructor(root: HTMLElement, progression: ProgressionEngine, callbacks: HudCallbacks) {
     this.root = root;
@@ -104,19 +127,25 @@ export class HudController {
     this.callbacks = callbacks;
     this.renderShell();
     this.renderDockItems();
+    this.applyViewModeVisibility();
   }
 
   private renderShell(): void {
     this.root.innerHTML = `
       <header class="hud-topbar">
         <div class="left-cluster">
-          <button class="brand-pill" id="btn-islands" title="Switch or Export Island Slots">
+          <button class="brand-pill" id="btn-islands" title="Manage Islands &amp; Settings">
             <span class="brand-dot"></span>
-            <span class="brand-title">Pocket Atoll</span>
+            <span class="brand-title" id="brand-island-title">Pocket Atoll</span>
             <span class="slot-caret">▾</span>
           </button>
 
-          <button class="milestone-pill" id="btn-milestone" title="View Cozy Ecosystem Progress">
+          <button class="arch-nav-pill hidden" id="btn-archipelago-nav" title="Return to Archipelago Overview">
+            ${renderGameIcon('treasure-map', 'gi-icon gi-sm')}
+            <span>Archipelago</span>
+          </button>
+
+          <button class="milestone-pill" id="btn-milestone" title="View Shared Archipelago Progress">
             <span class="pill-icon-slot" id="milestone-icon">${renderGameIcon('island', 'gi-icon gi-sm')}</span>
             <span id="milestone-title">Sunlit Sandbar</span>
             <span class="mini-progress-track"><span class="mini-progress-fill" id="milestone-bar"></span></span>
@@ -163,7 +192,9 @@ export class HudController {
 
       <div class="milestone-toast hidden" id="milestone-toast" role="status" aria-live="polite"></div>
 
-      <aside class="viewport-rail" role="group" aria-label="1-touch viewport controls">
+      <div class="archipelago-labels-layer" id="archipelago-labels-layer"></div>
+
+      <aside class="viewport-rail" id="viewport-rail" role="group" aria-label="1-touch viewport controls">
         ${VIEWPORT_CONTROLS.map(
           (v) => `
             <button
@@ -182,7 +213,7 @@ export class HudController {
       <div class="modal-backdrop hidden" id="save-modal">
         <div class="modal-card">
           <div class="modal-header">
-            <h3>Islands &amp; Settings</h3>
+            <h3>Archipelago &amp; Settings</h3>
             <button class="close-btn" id="btn-close-modal" aria-label="Close">
               ${renderGameIcon('cancel', 'gi-icon gi-sm')}
             </button>
@@ -199,12 +230,16 @@ export class HudController {
             </div>
           </div>
 
-          <p class="modal-sub">Your islands save automatically offline to your device.</p>
+          <p class="modal-sub">Ecosystem milestones are shared across your archipelago. Select an island or create a new one:</p>
           <div class="slot-list" id="slot-list"></div>
           <div class="modal-actions">
-            <button class="secondary-btn" id="btn-fresh-seed">
+            <button class="secondary-btn" id="btn-modal-archipelago" title="Return to Archipelago View">
+              ${renderGameIcon('treasure-map', 'gi-icon gi-sm')}
+              <span>Archipelago</span>
+            </button>
+            <button class="secondary-btn primary-accent-btn" id="btn-new-island">
               ${renderGameIcon('sprout', 'gi-icon gi-sm')}
-              <span>New Seed</span>
+              <span>New Island</span>
             </button>
             <button class="secondary-btn" id="btn-export-json">
               ${renderGameIcon('cloud-download', 'gi-icon gi-sm')}
@@ -219,7 +254,21 @@ export class HudController {
         </div>
       </div>
 
-      <footer class="hud-bottom">
+      <div class="archipelago-footer" id="archipelago-footer">
+        <span class="arch-prompt">Tap an island in your archipelago to build</span>
+        <div class="arch-footer-actions">
+          <button class="arch-action-btn primary" id="btn-arch-new-island">
+            ${renderGameIcon('sprout', 'gi-icon gi-sm')}
+            <span>New Island</span>
+          </button>
+          <button class="arch-action-btn" id="btn-arch-manage">
+            ${renderGameIcon('island', 'gi-icon gi-sm')}
+            <span>Manage Islands</span>
+          </button>
+        </div>
+      </div>
+
+      <footer class="hud-bottom hidden" id="hud-bottom">
         <div class="dock-meta-row">
           <span class="tool-hint" id="tool-hint-text">1-touch Orbit: Drag to rotate camera</span>
           <div class="size-selector" id="size-group" role="group" aria-label="Brush size">
@@ -244,6 +293,16 @@ export class HudController {
               `
             ).join('')}
           </div>
+          <div class="build-subtabs hidden" id="build-subtabs" role="tablist" aria-label="Build sub-categories">
+            <button class="sub-tab active" data-subcat="structures">
+              ${renderGameIcon('house', 'gi-icon gi-xs')}
+              <span>Structures</span>
+            </button>
+            <button class="sub-tab" data-subcat="timber">
+              ${renderGameIcon('wood-beam', 'gi-icon gi-xs')}
+              <span>Timber Blocks</span>
+            </button>
+          </div>
           <nav class="tool-dock" id="dock-items-row" aria-label="Active category tools"></nav>
         </div>
       </footer>
@@ -252,6 +311,8 @@ export class HudController {
     this.undoBtn = this.root.querySelector('#btn-undo')!;
     this.redoBtn = this.root.querySelector('#btn-redo')!;
     this.muteBtn = this.root.querySelector('#btn-audio')!;
+    this.archipelagoBtn = this.root.querySelector('#btn-archipelago-nav')!;
+    this.brandTitleEl = this.root.querySelector('#brand-island-title')!;
     this.sandboxBtn = this.root.querySelector('#btn-sandbox')!;
     this.milestoneBtn = this.root.querySelector('#btn-milestone')!;
     this.milestonePopover = this.root.querySelector('#milestone-popover')!;
@@ -261,7 +322,12 @@ export class HudController {
     this.hintBanner = this.root.querySelector('#tool-hint-text')!;
     this.sizeGroup = this.root.querySelector('#size-group')!;
     this.rotateBtn = this.root.querySelector('#btn-rotate')!;
+    this.buildSubRow = this.root.querySelector('#build-subtabs')!;
     this.dockItemsRow = this.root.querySelector('#dock-items-row')!;
+    this.viewportRail = this.root.querySelector('#viewport-rail')!;
+    this.hudBottom = this.root.querySelector('#hud-bottom')!;
+    this.archipelagoLabelsLayer = this.root.querySelector('#archipelago-labels-layer')!;
+    this.archipelagoFooter = this.root.querySelector('#archipelago-footer')!;
 
     this.root.querySelectorAll<HTMLButtonElement>('.viewport-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -275,6 +341,15 @@ export class HudController {
         this.activeCategory = tab.dataset.cat as DockCategory;
         this.root.querySelectorAll('.cat-tab').forEach((t) => t.classList.remove('active'));
         tab.classList.add('active');
+        this.renderDockItems();
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('.sub-tab').forEach((sub) => {
+      sub.addEventListener('click', () => {
+        this.activeBuildSubCategory = sub.dataset.subcat as BuildSubCategory;
+        this.root.querySelectorAll('.sub-tab').forEach((s) => s.classList.remove('active'));
+        sub.classList.add('active');
         this.renderDockItems();
       });
     });
@@ -302,28 +377,49 @@ export class HudController {
       this.milestonePopover.classList.toggle('hidden', !this.milestonePopoverOpen);
     });
 
-    this.root.querySelector('#btn-islands')!.addEventListener('click', () => {
+    const openManageModal = () => {
+      this.pendingDeleteSlotId = null;
       this.saveModalOpen = !this.saveModalOpen;
       this.renderSlotList();
       this.saveModal.classList.toggle('hidden', !this.saveModalOpen);
+    };
+
+    this.root.querySelector('#btn-islands')!.addEventListener('click', openManageModal);
+    this.root.querySelector('#btn-arch-manage')!.addEventListener('click', openManageModal);
+
+    this.archipelagoBtn.addEventListener('click', () => {
+      this.callbacks.onEnterArchipelagoView();
+    });
+
+    this.root.querySelector('#btn-modal-archipelago')!.addEventListener('click', () => {
+      this.saveModalOpen = false;
+      this.saveModal.classList.add('hidden');
+      this.callbacks.onEnterArchipelagoView();
     });
 
     this.root.querySelector('#btn-close-modal')!.addEventListener('click', () => {
+      this.pendingDeleteSlotId = null;
       this.saveModalOpen = false;
       this.saveModal.classList.add('hidden');
     });
 
     this.saveModal.addEventListener('click', (e) => {
       if (e.target === this.saveModal) {
+        this.pendingDeleteSlotId = null;
         this.saveModalOpen = false;
         this.saveModal.classList.add('hidden');
       }
     });
 
-    this.root.querySelector('#btn-fresh-seed')!.addEventListener('click', () => {
-      this.callbacks.onResetCurrentSlot();
+    this.root.querySelector('#btn-new-island')!.addEventListener('click', () => {
+      this.pendingDeleteSlotId = null;
       this.saveModalOpen = false;
       this.saveModal.classList.add('hidden');
+      this.callbacks.onCreateNewIsland();
+    });
+
+    this.root.querySelector('#btn-arch-new-island')!.addEventListener('click', () => {
+      this.callbacks.onCreateNewIsland();
     });
 
     this.root.querySelector('#btn-export-json')!.addEventListener('click', () => {
@@ -332,7 +428,7 @@ export class HudController {
 
     this.root.querySelectorAll<HTMLButtonElement>('.quality-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const q = (btn.dataset.quality as GraphicsQuality) || 'high';
+        const q = (btn.dataset.quality as GraphicsQuality) || 'performance';
         this.setGraphicsQualityVisual(q);
         this.callbacks.onSelectGraphicsQuality(q);
       });
@@ -374,32 +470,122 @@ export class HudController {
     });
   }
 
-  private renderSlotList(): void {
-    const listEl = this.root.querySelector('#slot-list')!;
-    listEl.innerHTML = DEFAULT_SLOTS.map(
-      (s) => `
-        <button class="slot-item ${s.slotId === this.activeSlotId ? 'active' : ''}" data-slot="${s.slotId}">
-          <span class="slot-name">${renderGameIcon('island', 'gi-icon gi-sm')} <span>${s.name}</span></span>
-          <span class="slot-badge">${s.slotId === this.activeSlotId ? 'Active' : 'Load'}</span>
-        </button>
-      `
-    ).join('');
+  public setViewMode(mode: AppViewMode, activeIslandName?: string): void {
+    this.viewMode = mode;
+    if (mode === 'island') {
+      this.brandTitleEl.textContent = activeIslandName || 'Pocket Atoll';
+      this.selectViewportControl('orbit');
+    } else {
+      this.brandTitleEl.textContent = 'Pocket Atoll';
+    }
+    this.applyViewModeVisibility();
+  }
 
-    listEl.querySelectorAll<HTMLButtonElement>('.slot-item').forEach((btn) => {
+  private applyViewModeVisibility(): void {
+    const inArch = this.viewMode === 'archipelago';
+    this.viewportRail.classList.toggle('hidden', inArch);
+    this.hudBottom.classList.toggle('hidden', inArch);
+    this.undoBtn.classList.toggle('hidden', inArch);
+    this.redoBtn.classList.toggle('hidden', inArch);
+    this.archipelagoBtn.classList.toggle('hidden', inArch);
+
+    this.archipelagoLabelsLayer.classList.toggle('hidden', !inArch);
+    this.archipelagoFooter.classList.toggle('hidden', !inArch);
+  }
+
+  public setIslandsList(islands: SavedIslandRecord[], activeSlotId: string): void {
+    this.islandsList = islands.slice();
+    this.activeSlotId = activeSlotId;
+    if (this.saveModalOpen) {
+      this.renderSlotList();
+    }
+  }
+
+  public syncArchipelagoLabels(labels: ArchipelagoLabelSpec[]): void {
+    if (this.viewMode !== 'archipelago') {
+      this.archipelagoLabelsLayer.innerHTML = '';
+      return;
+    }
+
+    this.archipelagoLabelsLayer.innerHTML = labels
+      .filter((l) => l.visible)
+      .map(
+        (l) => `
+          <button
+            class="arch-island-label"
+            data-slot="${l.slotId}"
+            style="left: ${Math.round(l.xPx)}px; top: ${Math.round(l.yPx)}px;"
+          >
+            ${renderGameIcon('island', 'gi-icon gi-xs')}
+            <span>${l.name}</span>
+          </button>
+        `
+      )
+      .join('');
+
+    this.archipelagoLabelsLayer.querySelectorAll<HTMLButtonElement>('.arch-island-label').forEach((btn) => {
       btn.addEventListener('click', () => {
         const slotId = btn.dataset.slot!;
-        if (slotId !== this.activeSlotId) {
-          this.activeSlotId = slotId;
-          this.callbacks.onSelectSaveSlot(slotId);
-        }
-        this.saveModalOpen = false;
-        this.saveModal.classList.add('hidden');
+        this.callbacks.onSelectSaveSlot(slotId);
       });
     });
   }
 
-  public setActiveSlotVisual(slotId: string, timeOfDay: number): void {
+  private renderSlotList(): void {
+    const listEl = this.root.querySelector('#slot-list')!;
+    listEl.innerHTML = this.islandsList
+      .map((s) => {
+        const isCurrent = this.viewMode === 'island' && s.slotId === this.activeSlotId;
+        const isConfirmingDelete = this.pendingDeleteSlotId === s.slotId;
+        return `
+          <div class="slot-item-row ${isCurrent ? 'active' : ''}">
+            <button class="slot-select-btn" data-slot="${s.slotId}">
+              <span class="slot-name">${renderGameIcon('island', 'gi-icon gi-sm')} <span>${s.name}</span></span>
+              <span class="slot-badge">${isCurrent ? 'Building' : 'Visit'}</span>
+            </button>
+            ${
+              isConfirmingDelete
+                ? `<button class="slot-delete-confirm-btn" data-confirm-del="${s.slotId}" title="Permanently delete ${s.name}">Delete?</button>`
+                : `<button class="slot-delete-btn" data-del="${s.slotId}" title="Delete ${s.name}" aria-label="Delete ${s.name}">${renderGameIcon('trash-can', 'gi-icon gi-sm')}</button>`
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    listEl.querySelectorAll<HTMLButtonElement>('.slot-select-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slotId = btn.dataset.slot!;
+        this.pendingDeleteSlotId = null;
+        this.saveModalOpen = false;
+        this.saveModal.classList.add('hidden');
+        this.callbacks.onSelectSaveSlot(slotId);
+      });
+    });
+
+    listEl.querySelectorAll<HTMLButtonElement>('.slot-delete-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.pendingDeleteSlotId = btn.dataset.del!;
+        this.renderSlotList();
+      });
+    });
+
+    listEl.querySelectorAll<HTMLButtonElement>('.slot-delete-confirm-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const slotId = btn.dataset.confirmDel!;
+        this.pendingDeleteSlotId = null;
+        this.callbacks.onDeleteIsland(slotId);
+      });
+    });
+  }
+
+  public setActiveSlotVisual(slotId: string, timeOfDay: number, islandName?: string): void {
     this.activeSlotId = slotId;
+    if (islandName && this.viewMode === 'island') {
+      this.brandTitleEl.textContent = islandName;
+    }
     this.timeSlider.value = String(timeOfDay);
     this.updateActiveTimeChip(timeOfDay);
   }
@@ -425,6 +611,8 @@ export class HudController {
   }
 
   public renderDockItems(): void {
+    this.buildSubRow.classList.toggle('hidden', this.activeCategory !== 'buildings');
+
     if (this.activeCategory === 'sculpt' || this.activeCategory === 'paint') {
       const items = BRUSH_BUTTONS.filter((b) => b.category === this.activeCategory);
       this.dockItemsRow.innerHTML = items
@@ -462,7 +650,13 @@ export class HudController {
         });
       });
     } else {
-      const prefabs = PREFAB_CATALOG.filter((p) => p.category === this.activeCategory);
+      const prefabs = PREFAB_CATALOG.filter((p) => {
+        if (p.category !== this.activeCategory) return false;
+        if (this.activeCategory === 'buildings') {
+          return (p.buildSubCategory ?? 'structures') === this.activeBuildSubCategory;
+        }
+        return true;
+      });
       const eraseActive = this.activeMode === 'brush' && this.activeBrushTool === 'erase_prop';
 
       this.dockItemsRow.innerHTML =
@@ -489,7 +683,7 @@ export class HudController {
           })
           .join('') +
         `
-          <button class="tool-btn ${eraseActive ? 'active' : ''}" data-brush="erase_prop" title="Clear trees, props, or bridges">
+          <button class="tool-btn ${eraseActive ? 'active' : ''}" data-brush="erase_prop" title="Clear props or pop top block of a stack">
             <span class="tool-icon">${renderGameIcon('broom', 'gi-icon gi-lg')}</span>
             <span class="tool-label">Clear</span>
           </button>
@@ -543,7 +737,7 @@ export class HudController {
     this.activePrefabId = null;
 
     if (tool === 'erase_prop') {
-      this.hintBanner.textContent = 'Drag to clear placed trees, buildings, or bridges';
+      this.hintBanner.textContent = 'Tap or drag to clear props (pops topmost layer on stacked blocks)';
     } else {
       const spec = BRUSH_BUTTONS.find((b) => b.id === tool);
       if (spec) this.hintBanner.textContent = spec.hint;
@@ -558,7 +752,12 @@ export class HudController {
     this.activeMode = 'prefab';
     this.activeViewportMode = null;
     this.activePrefabId = meta.id;
-    const actionVerb = meta.category === 'flora' ? 'Tap or drag to scatter' : 'Tap to place';
+    const actionVerb =
+      meta.category === 'flora'
+        ? 'Tap or drag to scatter'
+        : meta.isModularTimber
+        ? 'Tap side-by-side or onto a block to stack'
+        : 'Tap to place';
     this.hintBanner.textContent = `${actionVerb}: ${meta.hint}`;
 
     this.syncViewportRail();
@@ -590,7 +789,7 @@ export class HudController {
     if (status.sandboxMode) {
       this.milestonePopover.innerHTML = `
         <div class="pop-title">${renderGameIcon('sparkles', 'gi-icon gi-sm')} <span>Creative Sandbox Active</span></div>
-        <p class="pop-desc">All tools, flora, landmarks, and the full 256×256 sanctuary sea are unlocked for free customization.</p>
+        <p class="pop-desc">All tools, flora, timber blocks, landmarks, and the full 256×256 sanctuary sea are unlocked across your archipelago.</p>
         <div class="pop-stats">
           <span>${renderGameIcon('island', 'gi-icon gi-xs')} Land: ${status.metrics.landAreaUnits}</span>
           <span>${renderGameIcon('pine-tree', 'gi-icon gi-xs')} Flora: ${status.metrics.natureCount}</span>
@@ -619,7 +818,7 @@ export class HudController {
     } else {
       this.milestonePopover.innerHTML = `
         <div class="pop-title">${renderGameIcon('lotus-flower', 'gi-icon gi-sm')} <span>Flourishing Sanctuary Reached!</span></div>
-        <p class="pop-desc">Every ecosystem tier and island tool is unlocked. Enjoy shaping your sanctuary!</p>
+        <p class="pop-desc">Every ecosystem tier and island tool is unlocked across your archipelago!</p>
       `;
     }
 

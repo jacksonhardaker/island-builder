@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { canPlacePrefabAt } from '../core/tools/PlacementController';
+import { resolvePlacementTarget } from '../core/tools/PlacementController';
 import { ChunkedWorld } from '../core/world/ChunkedWorld';
 import {
   BLOCK_WORLD_SIZE,
@@ -13,6 +13,15 @@ import {
   waterStepsToWorldY,
   worldToCellCoord,
 } from '../core/world/types';
+import { SavedIslandRecord } from '../storage/IslandSaveStore';
+import {
+  ArchipelagoIslandMarker,
+  buildArchipelagoScene,
+  BuiltArchipelagoScene,
+  pickArchipelagoIsland,
+} from './ArchipelagoBuilder';
+import { AquaticLifeSystem } from './life/AquaticLifeSystem';
+import { VillagerSystem } from './life/VillagerSystem';
 import { evaluateLightingAtTime, LightingState } from './lighting/TimeOfDayPresets';
 import { TiltShiftComposer } from './postfx/TiltShiftComposer';
 import { getPrefabMetadata } from './prefabs/PrefabCatalog';
@@ -111,6 +120,18 @@ export class SceneManager {
   private readonly seagullMeshes: THREE.Mesh[] = [];
   private readonly smokePuffs: SmokePuff[] = [];
   private chimneyOrigins: THREE.Vector3[] = [];
+  private aquaticLife!: AquaticLifeSystem;
+  private villagerSystem!: VillagerSystem;
+  private archipelagoScene: BuiltArchipelagoScene | null = null;
+  private propScaleMultiplier = 1.0;
+  private cameraArrivalTween: {
+    elapsed: number;
+    duration: number;
+    fromDist: number;
+    toDist: number;
+    fromPolar: number;
+    toPolar: number;
+  } | null = null;
   private lastFrameTime = 0;
 
   private timeOfDay = 0.33;
@@ -252,6 +273,10 @@ export class SceneManager {
     this.scene.add(this.brushCursorGroup);
 
     this.initAmbientLife();
+    this.aquaticLife = new AquaticLifeSystem(this.propCatalog, this.staticPropMaterial);
+    this.villagerSystem = new VillagerSystem(this.propCatalog, this.staticPropMaterial);
+    this.ambientGroup.add(this.aquaticLife.group);
+    this.ambientGroup.add(this.villagerSystem.group);
 
     this.currentLighting = evaluateLightingAtTime(this.timeOfDay);
     this.configureShadowFrustumForQuality();
@@ -566,33 +591,50 @@ export class SceneManager {
     }
 
     const meta = getPrefabMetadata(prefabId);
-    const geo = this.propCatalog.getGeometry(prefabId);
-    if (!meta || !geo) {
+    if (!meta) {
       this.clearPlacementPreview();
       return;
     }
 
-    if (!this.ghostPreviewMesh || this.ghostPrefabId !== prefabId) {
+    const resolved = resolvePlacementTarget(world, meta, wx, wz);
+    const previewVariantId =
+      meta.isModularTimber && resolved.stackLevel > 0 && this.propCatalog.getGeometry(`${prefabId}_upper`)
+        ? `${prefabId}_upper`
+        : prefabId;
+    const geo = this.propCatalog.getGeometry(previewVariantId) ?? this.propCatalog.getGeometry(prefabId);
+    if (!geo) {
+      this.clearPlacementPreview();
+      return;
+    }
+
+    if (!this.ghostPreviewMesh || this.ghostPrefabId !== previewVariantId) {
       this.clearPlacementPreview();
       this.ghostPreviewMesh = new THREE.Mesh(geo, this.ghostMaterial);
       this.ghostPreviewMesh.renderOrder = 9;
-      this.ghostPrefabId = prefabId;
+      this.ghostPrefabId = previewVariantId;
       this.scene.add(this.ghostPreviewMesh);
     }
 
-    const valid = canPlacePrefabAt(world, meta, wx, wz);
-    this.ghostMaterial.color.set(valid ? '#9effb8' : '#ff857a');
+    this.ghostMaterial.color.set(resolved.valid ? '#9effb8' : '#ff857a');
 
-    const h = world.getHeight(wx, wz);
-    const w = world.getWaterLevel(wx, wz);
-    const onWater = w > h && (meta.surfaceRule === 'water_only' || meta.surfaceRule === 'shore_or_shallow');
-    const baseY = onWater ? waterStepsToWorldY(w) + 0.02 : stepsToWorldY(h);
-
-    this.ghostPreviewMesh.position.set(
-      cellToWorldX(wx) + BLOCK_WORLD_SIZE * 0.5,
-      baseY,
-      cellToWorldZ(wz) + BLOCK_WORLD_SIZE * 0.5
-    );
+    if (meta.isModularTimber) {
+      const baseY = stepsToWorldY(resolved.baseYSteps);
+      this.ghostPreviewMesh.position.set(
+        cellToWorldX(resolved.wx) + BLOCK_WORLD_SIZE,
+        baseY,
+        cellToWorldZ(resolved.wz) + BLOCK_WORLD_SIZE
+      );
+    } else {
+      const h = world.getHeight(resolved.wx, resolved.wz);
+      const w = world.getWaterLevel(resolved.wx, resolved.wz);
+      const onWater = w > h && (meta.surfaceRule === 'water_only' || meta.surfaceRule === 'shore_or_shallow');
+      const baseY = onWater ? waterStepsToWorldY(w) + 0.02 : stepsToWorldY(h);
+      this.ghostPreviewMesh.position.set(
+        cellToWorldX(resolved.wx) + BLOCK_WORLD_SIZE * 0.5,
+        baseY,
+        cellToWorldZ(resolved.wz) + BLOCK_WORLD_SIZE * 0.5
+      );
+    }
     this.ghostPreviewMesh.rotation.y = (rotationQuarterTurns * Math.PI) / 2;
     this.ghostPreviewMesh.visible = true;
   }
@@ -605,8 +647,121 @@ export class SceneManager {
     }
   }
 
+  private clearChunkMeshes(): void {
+    for (const m of this.chunkMeshes.values()) {
+      this.chunkGroup.remove(m);
+      m.geometry.dispose();
+    }
+    this.chunkMeshes.clear();
+  }
+
+  public isArchipelagoMode(): boolean {
+    return this.archipelagoScene !== null;
+  }
+
+  public showArchipelago(islands: ReadonlyArray<SavedIslandRecord>): ArchipelagoIslandMarker[] {
+    this.clearPlacementPreview();
+    this.brushCursorGroup.visible = false;
+    this.cameraArrivalTween = null;
+
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const built = buildArchipelagoScene(islands, aspect);
+    this.archipelagoScene = built;
+    this.propScaleMultiplier = built.propMiniatureScale;
+
+    this.cameraTarget.set(
+      built.layout.cameraTargetX,
+      built.layout.cameraTargetY,
+      built.layout.cameraTargetZ
+    );
+    this.cameraDistance = built.layout.cameraDistance;
+    this.cameraPolar = built.layout.cameraPolarRad;
+    this.cameraAzimuth = built.layout.cameraAzimuthRad;
+    this.updateCameraTransform();
+
+    this.syncWorld(built.world);
+    return built.markers;
+  }
+
+  public enterIslandEditMode(world: ChunkedWorld, animateArrival = true): void {
+    this.archipelagoScene = null;
+    this.propScaleMultiplier = 1.0;
+    this.clearPlacementPreview();
+    this.brushCursorGroup.visible = false;
+
+    this.cameraTarget.set(0, 2.2, 0);
+    this.cameraAzimuth = THREE.MathUtils.degToRad(38);
+    if (animateArrival) {
+      this.cameraDistance = 32.5;
+      this.cameraPolar = THREE.MathUtils.degToRad(42);
+      this.cameraArrivalTween = {
+        elapsed: 0,
+        duration: 0.58,
+        fromDist: 32.5,
+        toDist: 23.5,
+        fromPolar: THREE.MathUtils.degToRad(42),
+        toPolar: THREE.MathUtils.degToRad(50),
+      };
+    } else {
+      this.cameraArrivalTween = null;
+      this.cameraDistance = 23.5;
+      this.cameraPolar = THREE.MathUtils.degToRad(50);
+    }
+    this.updateCameraTransform();
+    this.syncWorld(world);
+  }
+
+  public cancelCameraTween(): void {
+    this.cameraArrivalTween = null;
+  }
+
+  public pickArchipelagoIslandAtNdc(ndcX: number, ndcY: number): string | null {
+    if (!this.archipelagoScene) return null;
+    const rayOrigin = this.camera.position;
+    const farPoint = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera);
+    const dir = farPoint.sub(rayOrigin).normalize();
+    return pickArchipelagoIsland(rayOrigin, dir, this.archipelagoScene);
+  }
+
+  public getArchipelagoScreenLabels(): Array<{
+    slotId: string;
+    name: string;
+    highestUnlockedTier: number;
+    xPx: number;
+    yPx: number;
+    visible: boolean;
+  }> {
+    if (!this.archipelagoScene) return [];
+    const w = this.renderer.domElement.clientWidth || window.innerWidth;
+    const h = this.renderer.domElement.clientHeight || window.innerHeight;
+    const proj = new THREE.Vector3();
+
+    return this.archipelagoScene.markers.map((m) => {
+      proj.set(m.worldX, m.labelAnchorWorldY, m.worldZ).project(this.camera);
+      const visible = proj.z >= -1 && proj.z <= 1;
+      return {
+        slotId: m.slotId,
+        name: m.name,
+        highestUnlockedTier: m.highestUnlockedTier,
+        xPx: (proj.x * 0.5 + 0.5) * w,
+        yPx: (-proj.y * 0.5 + 0.5) * h,
+        visible,
+      };
+    });
+  }
+
+  public getVillagerCount(): number {
+    return this.villagerSystem?.getVillagerCount() ?? 0;
+  }
+
   public syncWorld(world: ChunkedWorld): void {
-    this.cachedWorldRef = world;
+    if (this.cachedWorldRef !== world) {
+      this.clearChunkMeshes();
+      world.markAllChunksDirty();
+      this.lastSyncedWorldVersion = -1;
+      this.cachedWorldRef = world;
+    }
+
     if (world.versionCounter === this.lastSyncedWorldVersion && this.chunkMeshes.size > 0) {
       return;
     }
@@ -637,6 +792,7 @@ export class SceneManager {
     this.rebuildInstancedProps(world);
     this.refreshLightsForQualityAndView(true);
     this.waterSystem.syncFromWorld(world);
+    this.villagerSystem.syncFromWorld(world, !this.isArchipelagoMode());
     this.renderer.shadowMap.needsUpdate = true;
     this.lastSyncedWorldVersion = world.versionCounter;
   }
@@ -652,62 +808,106 @@ export class SceneManager {
     this.chimneyOrigins = [];
     this.lightEmitters = [];
 
-    const byPrefab = new Map<string, PlacedEntity[]>();
+    const byGeometryKey = new Map<string, PlacedEntity[]>();
     const colorScratch = new THREE.Color();
+    const isMiniature = this.propScaleMultiplier < 0.99;
+
+    const resolveGeoKeyForEntity = (ent: PlacedEntity): string => {
+      const layer = ent.stackLevel ?? 0;
+      if (!isMiniature && ent.prefabId === 'timber_deck') {
+        const curBase = ent.baseYSteps ?? world.getHeight(ent.wx, ent.wz);
+        let mask = 0;
+        const dirs: ReadonlyArray<[number, number, number]> = [
+          [0, -2, 1], // N (-Z)
+          [2, 0, 2],  // E (+X)
+          [0, 2, 4],  // S (+Z)
+          [-2, 0, 8], // W (-X)
+        ];
+        for (const [dx, dz, bit] of dirs) {
+          const stackN = world.getEntitiesAt(ent.wx + dx, ent.wz + dz);
+          for (const nEnt of stackN) {
+            const nMeta = getPrefabMetadata(nEnt.prefabId);
+            if (!nMeta?.isModularTimber) continue;
+            const nBase = nEnt.baseYSteps ?? world.getHeight(nEnt.wx, nEnt.wz);
+            if (Math.abs(nBase - curBase) <= 2) {
+              mask |= bit;
+              break;
+            }
+          }
+        }
+        return layer > 0 ? `timber_deck_upper_${mask}` : `timber_deck_${mask}`;
+      }
+      if (
+        layer > 0 &&
+        (ent.prefabId === 'timber_room' || ent.prefabId === 'timber_door' || ent.prefabId === 'timber_arch')
+      ) {
+        return `${ent.prefabId}_upper`;
+      }
+      return ent.prefabId;
+    };
 
     for (const ent of world.getAllEntities()) {
-      let bucket = byPrefab.get(ent.prefabId);
+      const geoKey = resolveGeoKeyForEntity(ent);
+      let bucket = byGeometryKey.get(geoKey);
       if (!bucket) {
         bucket = [];
-        byPrefab.set(ent.prefabId, bucket);
+        byGeometryKey.set(geoKey, bucket);
       }
       bucket.push(ent);
     }
 
     const dummy = new THREE.Object3D();
 
-    for (const [prefabId, list] of byPrefab.entries()) {
-      const geo = this.propCatalog.getGeometry(prefabId);
+    for (const [geoKey, list] of byGeometryKey.entries()) {
+      const geo = this.propCatalog.getGeometry(geoKey);
       if (!geo || list.length === 0) continue;
 
-      const isTree = prefabId.endsWith('_tree') || prefabId === 'reeds';
+      const samplePrefabId = list[0].prefabId;
+      const sampleMeta = getPrefabMetadata(samplePrefabId);
+      const isTree = samplePrefabId.endsWith('_tree') || samplePrefabId === 'reeds';
       const mat = isTree
         ? this.swayPropMaterial
-        : prefabId === 'lily_pad'
+        : samplePrefabId === 'lily_pad'
         ? this.floatPropMaterial
-        : prefabId === 'rowboat'
+        : samplePrefabId === 'rowboat'
         ? this.boatPropMaterial
         : this.staticPropMaterial;
 
       const instMesh = new THREE.InstancedMesh(geo, mat, list.length);
-      instMesh.castShadow = prefabId !== 'lily_pad';
+      instMesh.castShadow = samplePrefabId !== 'lily_pad';
       instMesh.receiveShadow = true;
 
       const fixedScale =
-        prefabId === 'cottage' ||
-        prefabId === 'windmill' ||
-        prefabId === 'lighthouse' ||
-        prefabId === 'gazebo' ||
-        prefabId === 'wood_bridge' ||
-        prefabId === 'wooden_pier';
+        Boolean(sampleMeta?.isModularTimber) ||
+        samplePrefabId === 'cottage' ||
+        samplePrefabId === 'windmill' ||
+        samplePrefabId === 'lighthouse' ||
+        samplePrefabId === 'gazebo' ||
+        samplePrefabId === 'wood_bridge' ||
+        samplePrefabId === 'wooden_pier';
 
       for (let i = 0; i < list.length; i++) {
         const ent = list[i];
+        const prefabId = ent.prefabId;
         const h = world.getHeight(ent.wx, ent.wz);
         const w = world.getWaterLevel(ent.wx, ent.wz);
         const overWater = w > h;
 
         let baseY = stepsToWorldY(h);
-        if (prefabId === 'lily_pad' || prefabId === 'rowboat') {
+        if (sampleMeta?.isModularTimber && ent.baseYSteps !== undefined) {
+          baseY = stepsToWorldY(ent.baseYSteps);
+        } else if (prefabId === 'lily_pad' || prefabId === 'rowboat') {
           baseY = overWater ? waterStepsToWorldY(w) + 0.01 : stepsToWorldY(h);
         } else if (prefabId === 'wood_bridge' || prefabId === 'wooden_pier') {
           baseY = overWater ? waterStepsToWorldY(w) + 0.04 : stepsToWorldY(h);
         }
 
-        const worldX = cellToWorldX(ent.wx) + BLOCK_WORLD_SIZE * 0.5;
-        const worldZ = cellToWorldZ(ent.wz) + BLOCK_WORLD_SIZE * 0.5;
+        const cellCenterOffset =
+          sampleMeta?.isModularTimber && !isMiniature ? BLOCK_WORLD_SIZE : BLOCK_WORLD_SIZE * 0.5;
+        const worldX = cellToWorldX(ent.wx) + cellCenterOffset;
+        const worldZ = cellToWorldZ(ent.wz) + cellCenterOffset;
         const rotY = (ent.rotationQuarterTurns * Math.PI) / 2;
-        const s = fixedScale ? 1.0 : 0.9 + ent.scaleSeed * 0.18;
+        const s = (fixedScale ? 1.0 : 0.9 + ent.scaleSeed * 0.18) * this.propScaleMultiplier;
 
         dummy.position.set(worldX, baseY, worldZ);
         dummy.rotation.set(0, rotY, 0);
@@ -724,50 +924,63 @@ export class SceneManager {
             phase: ent.scaleSeed * Math.PI * 2,
           });
         } else if (prefabId === 'cottage') {
-          const chimneyOffset = new THREE.Vector3(0.3, 1.44, -0.22).applyAxisAngle(
-            new THREE.Vector3(0, 1, 0),
-            rotY
-          );
+          const chimneyOffset = new THREE.Vector3(0.3, 1.44, -0.22)
+            .multiplyScalar(this.propScaleMultiplier)
+            .applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
           this.chimneyOrigins.push(new THREE.Vector3(worldX, baseY, worldZ).add(chimneyOffset));
           colorScratch.set('#ffaa4c');
           this.lightEmitters.push({
             x: worldX,
-            y: baseY + 0.82,
+            y: baseY + 0.82 * this.propScaleMultiplier,
             z: worldZ,
             hex: '#ffaa4c',
             r: colorScratch.r,
             g: colorScratch.g,
             b: colorScratch.b,
-            maxInt: 3.4,
-            cutoff: 7.5,
+            maxInt: 3.4 * (isMiniature ? 0.65 : 1),
+            cutoff: 7.5 * (isMiniature ? 0.55 : 1),
             priorityBoost: 2,
+          });
+        } else if (prefabId === 'timber_room') {
+          colorScratch.set('#ffb454');
+          this.lightEmitters.push({
+            x: worldX,
+            y: baseY + 0.32 * this.propScaleMultiplier,
+            z: worldZ,
+            hex: '#ffb454',
+            r: colorScratch.r,
+            g: colorScratch.g,
+            b: colorScratch.b,
+            maxInt: 1.75 * (isMiniature ? 0.55 : 1),
+            cutoff: 4.8 * (isMiniature ? 0.55 : 1),
+            priorityBoost: 1,
           });
         } else if (prefabId === 'lantern') {
           colorScratch.set('#ffbe5c');
           this.lightEmitters.push({
             x: worldX,
-            y: baseY + 0.55,
+            y: baseY + 0.55 * this.propScaleMultiplier,
             z: worldZ,
             hex: '#ffbe5c',
             r: colorScratch.r,
             g: colorScratch.g,
             b: colorScratch.b,
-            maxInt: 2.4,
-            cutoff: 5.5,
+            maxInt: 2.4 * (isMiniature ? 0.6 : 1),
+            cutoff: 5.5 * (isMiniature ? 0.55 : 1),
             priorityBoost: 0,
           });
         } else if (prefabId === 'lighthouse') {
           colorScratch.set('#ffe28a');
           this.lightEmitters.push({
             x: worldX,
-            y: baseY + 1.98,
+            y: baseY + 1.98 * this.propScaleMultiplier,
             z: worldZ,
             hex: '#ffe28a',
             r: colorScratch.r,
             g: colorScratch.g,
             b: colorScratch.b,
-            maxInt: 5.5,
-            cutoff: 13.0,
+            maxInt: 5.5 * (isMiniature ? 0.7 : 1),
+            cutoff: 13.0 * (isMiniature ? 0.6 : 1),
             priorityBoost: 8,
           });
         }
@@ -959,14 +1172,38 @@ export class SceneManager {
     this.lanternTexture.needsUpdate = true;
   }
 
-  public pickWorldCell(ndcX: number, ndcY: number, world: ChunkedWorld): { wx: number; wz: number } | null {
+  private samplePickSurfaceY(world: ChunkedWorld, wx: number, wz: number, includeModularTops: boolean): number {
+    const h = world.getHeight(wx, wz);
+    const w = world.getWaterLevel(wx, wz);
+    let surfY = w > SEA_LEVEL_STEPS && w > h ? waterStepsToWorldY(w) : h > 0 ? stepsToWorldY(h) : -999;
+
+    if (includeModularTops) {
+      const topEnt = world.getEntityAt(wx & ~1, wz & ~1);
+      if (topEnt) {
+        const meta = getPrefabMetadata(topEnt.prefabId);
+        if (meta?.isModularTimber && meta.acceptsStackOnTop) {
+          const baseSteps = topEnt.baseYSteps ?? h;
+          const topY = stepsToWorldY(baseSteps + (meta.stackHeightSteps ?? 4));
+          if (topY > surfY) surfY = topY;
+        }
+      }
+    }
+    return surfY;
+  }
+
+  public pickWorldCell(
+    ndcX: number,
+    ndcY: number,
+    world: ChunkedWorld,
+    includeModularTops = false
+  ): { wx: number; wz: number } | null {
     const rayOrigin = this.camera.position;
     const farPoint = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera);
     const dir = farPoint.sub(rayOrigin).normalize();
 
     if (Math.abs(dir.y) < 0.0001) return null;
 
-    const maxTerrainY = stepsToWorldY(MAX_HEIGHT_STEPS);
+    const maxTerrainY = stepsToWorldY(MAX_HEIGHT_STEPS) + 2.5;
     let tStart = 0;
     if (rayOrigin.y > maxTerrainY) {
       if (dir.y >= 0) return null;
@@ -986,17 +1223,13 @@ export class SceneManager {
       const wz = worldToCellCoord(pz);
       if (!world.isWithinPlayableBounds(wx, wz)) continue;
 
-      const h = world.getHeight(wx, wz);
-      const w = world.getWaterLevel(wx, wz);
-      const surfY = w > SEA_LEVEL_STEPS && w > h ? waterStepsToWorldY(w) : h > 0 ? stepsToWorldY(h) : -999;
+      const surfY = this.samplePickSurfaceY(world, wx, wz, includeModularTops);
       if (surfY > -100 && py <= surfY) {
         const tMid = Math.max(0, t - stepSize * 0.5);
         const mx = worldToCellCoord(rayOrigin.x + dir.x * tMid);
         const mz = worldToCellCoord(rayOrigin.z + dir.z * tMid);
         if (world.isWithinPlayableBounds(mx, mz)) {
-          const mh = world.getHeight(mx, mz);
-          const mw = world.getWaterLevel(mx, mz);
-          const mSurfY = mw > SEA_LEVEL_STEPS && mw > mh ? waterStepsToWorldY(mw) : mh > 0 ? stepsToWorldY(mh) : -999;
+          const mSurfY = this.samplePickSurfaceY(world, mx, mz, includeModularTops);
           if (mSurfY > -100 && rayOrigin.y + dir.y * tMid <= mSurfY) {
             return { wx: mx, wz: mz };
           }
@@ -1033,6 +1266,22 @@ export class SceneManager {
     const rawDtSec = elapsedSeconds - this.lastFrameTime;
     const dt = Math.min(0.1, Math.max(0.001, rawDtSec));
     this.lastFrameTime = elapsedSeconds;
+
+    if (this.cameraArrivalTween) {
+      this.cameraArrivalTween.elapsed += dt;
+      const u = Math.min(1, this.cameraArrivalTween.elapsed / this.cameraArrivalTween.duration);
+      const ease = 1 - Math.pow(1 - u, 3);
+      this.cameraDistance =
+        this.cameraArrivalTween.fromDist +
+        (this.cameraArrivalTween.toDist - this.cameraArrivalTween.fromDist) * ease;
+      this.cameraPolar =
+        this.cameraArrivalTween.fromPolar +
+        (this.cameraArrivalTween.toPolar - this.cameraArrivalTween.fromPolar) * ease;
+      this.updateCameraTransform();
+      if (u >= 1) {
+        this.cameraArrivalTween = null;
+      }
+    }
 
     this.sharedShaderUniforms.uTime.value = elapsedSeconds;
 
@@ -1089,16 +1338,23 @@ export class SceneManager {
       }
     }
 
+    this.aquaticLife.update(
+      dt,
+      elapsedSeconds,
+      this.waterSystem,
+      this.isArchipelagoMode() ? 0.58 : 1.0
+    );
+    if (!this.isArchipelagoMode()) {
+      this.villagerSystem.update(dt, elapsedSeconds, this.cachedWorldRef, this.timeOfDay);
+    }
+
     this.skyDomeMesh.position.copy(this.camera.position);
     this.waterSystem.update(elapsedSeconds, this.camera, this.currentLighting);
     this.composer.render(this.scene, this.camera);
   }
 
   public dispose(): void {
-    for (const m of this.chunkMeshes.values()) {
-      m.geometry.dispose();
-    }
-    this.chunkMeshes.clear();
+    this.clearChunkMeshes();
     for (const b of this.instancedBatches) {
       b.dispose();
     }
@@ -1106,6 +1362,8 @@ export class SceneManager {
     for (const pl of this.pointLightPool) {
       pl.dispose();
     }
+    this.aquaticLife.dispose();
+    this.villagerSystem.dispose();
     this.propCatalog.dispose();
     this.atlasTexture.dispose();
     this.lanternTexture.dispose();

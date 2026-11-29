@@ -80,7 +80,7 @@ export const ECOSYSTEM_MILESTONES: ReadonlyArray<MilestoneTier> = [
     id: 'cozy_hamlet',
     title: 'Cozy Hamlet',
     badgeIcon: 'village',
-    celebrationText: 'Unlocked Cottages, Piers, Lanterns, Stone Terraces & Auto-Bridge Paths!',
+    celebrationText: 'Unlocked Cottages, Timber Blocks, Piers, Lanterns, Stone Terraces & Auto-Bridge Paths!',
     conditions: [
       {
         type: 'min_metric',
@@ -109,7 +109,7 @@ export const ECOSYSTEM_MILESTONES: ReadonlyArray<MilestoneTier> = [
         type: 'min_metric',
         metric: 'buildingCount',
         target: 3,
-        description: 'Build 3 cottages, piers, or lanterns',
+        description: 'Build 3 cottages, timber blocks, piers, or lanterns',
       },
       {
         type: 'min_metric',

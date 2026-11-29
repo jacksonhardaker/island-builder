@@ -23,12 +23,14 @@ export class GestureController {
   private readonly audio: CozyAudioEngine;
   private readonly onWorldChanged: () => void;
 
+  public archipelagoMode = false;
   public mode: 'viewport' | 'brush' | 'place_prefab' = 'viewport';
   public viewportMode: ViewportControlMode = 'orbit';
   public activeTool: SculptToolId = 'raise';
   public activePrefabId: string | null = null;
   public placementRotation: 0 | 1 | 2 | 3 = 0;
   public brushRadius = 6;
+  public onSelectArchipelagoIsland?: (slotId: string) => void;
 
   private pointers = new Map<number, ActivePointer>();
   private activeBrushSession: TerrainBrushSession | null = null;
@@ -104,6 +106,18 @@ export class GestureController {
       this.canvas.setPointerCapture(e.pointerId);
       this.pointers.set(e.pointerId, { id: e.pointerId, x: e.clientX, y: e.clientY });
 
+      if (this.archipelagoMode) {
+        if (this.pointers.size === 1) {
+          this.downPos = { x: e.clientX, y: e.clientY };
+          this.draggedFar = false;
+        } else {
+          this.draggedFar = true;
+        }
+        return;
+      }
+
+      this.sceneManager.cancelCameraTween();
+
       if (this.pointers.size === 1) {
         this.downPos = { x: e.clientX, y: e.clientY };
         this.lastSinglePos = { x: e.clientX, y: e.clientY };
@@ -139,7 +153,10 @@ export class GestureController {
         }
 
         const ndc = this.toNdc(e.clientX, e.clientY);
-        const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world);
+        const activeMeta =
+          this.mode === 'place_prefab' && this.activePrefabId ? getPrefabMetadata(this.activePrefabId) : undefined;
+        const includeModularTops = Boolean(activeMeta?.isModularTimber) || (this.mode === 'brush' && this.activeTool === 'erase_prop');
+        const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world, includeModularTops);
         if (!picked) {
           this.singleOrbitMode = true;
           this.singlePanMode = false;
@@ -205,10 +222,27 @@ export class GestureController {
         this.pointers.set(e.pointerId, { id: e.pointerId, x: e.clientX, y: e.clientY });
       }
 
+      if (this.archipelagoMode) {
+        if (this.pointers.size === 1) {
+          const p = Array.from(this.pointers.values())[0];
+          if (Math.hypot(p.x - this.downPos.x, p.y - this.downPos.y) > 12) {
+            this.draggedFar = true;
+          }
+        } else if (this.pointers.size === 0 && e.pointerType === 'mouse') {
+          const ndc = this.toNdc(e.clientX, e.clientY);
+          const hitId = this.sceneManager.pickArchipelagoIslandAtNdc(ndc.x, ndc.y);
+          this.canvas.style.cursor = hitId ? 'pointer' : 'default';
+        }
+        return;
+      }
+
       if (this.pointers.size === 0) {
         if (e.pointerType === 'mouse') {
           const ndc = this.toNdc(e.clientX, e.clientY);
-          const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world);
+          const activeMeta =
+            this.mode === 'place_prefab' && this.activePrefabId ? getPrefabMetadata(this.activePrefabId) : undefined;
+          const includeModularTops = Boolean(activeMeta?.isModularTimber) || (this.mode === 'brush' && this.activeTool === 'erase_prop');
+          const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world, includeModularTops);
           this.lastHoveredCell = picked;
 
           if (this.mode === 'place_prefab' && this.activePrefabId) {
@@ -277,10 +311,23 @@ export class GestureController {
     const handleUpOrCancel = (e: PointerEvent) => {
       this.pointers.delete(e.pointerId);
 
+      if (this.archipelagoMode) {
+        if (this.pointers.size === 0 && e.type === 'pointerup' && !this.draggedFar) {
+          const ndc = this.toNdc(e.clientX, e.clientY);
+          const hitSlotId = this.sceneManager.pickArchipelagoIslandAtNdc(ndc.x, ndc.y);
+          if (hitSlotId && this.onSelectArchipelagoIsland) {
+            this.canvas.style.cursor = 'default';
+            this.onSelectArchipelagoIsland(hitSlotId);
+          }
+        }
+        return;
+      }
+
       if (this.pointers.size === 0) {
         if (this.pendingBuildingTap && !this.draggedFar && this.mode === 'place_prefab' && this.activePrefabId) {
           const ndc = this.toNdc(e.clientX, e.clientY);
-          const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world);
+          const meta = getPrefabMetadata(this.activePrefabId);
+          const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world, Boolean(meta?.isModularTimber));
           if (picked) {
             const cmd = placePrefabCommand(
               this.world,
@@ -342,6 +389,8 @@ export class GestureController {
       'wheel',
       (e) => {
         e.preventDefault();
+        if (this.archipelagoMode) return;
+        this.sceneManager.cancelCameraTween();
         // Touchpad two-finger scroll up/down or trackpad pinch zooms smoothly
         const zoomScale = e.ctrlKey ? 0.01 : 0.003;
         this.sceneManager.cameraDistance *= Math.exp(e.deltaY * zoomScale);
@@ -378,7 +427,7 @@ export class GestureController {
         for (let i = cmd.entityDeltas.length - 1; i >= 0; i--) {
           const ed = cmd.entityDeltas[i];
           if (ed.before) this.world.setEntityAt(ed.before);
-          else this.world.removeEntityAt(ed.wx, ed.wz);
+          else this.world.removeEntityAt(ed.wx, ed.wz, ed.stackLevel);
         }
         for (let i = cmd.deltas.length - 1; i >= 0; i--) {
           const d = cmd.deltas[i];
@@ -404,7 +453,12 @@ export class GestureController {
   private applyBrushAtPoint(clientX: number, clientY: number, forceStamp = false): void {
     if (!this.activeBrushSession) return;
     const ndc = this.toNdc(clientX, clientY);
-    const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world);
+    const picked = this.sceneManager.pickWorldCell(
+      ndc.x,
+      ndc.y,
+      this.world,
+      this.activeTool === 'erase_prop'
+    );
     if (!picked) return;
 
     const changed = this.activeBrushSession.applyAt(picked.wx, picked.wz, forceStamp);

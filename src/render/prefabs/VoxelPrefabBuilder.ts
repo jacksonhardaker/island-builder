@@ -357,5 +357,280 @@ export class VoxelPrefabCatalog {
         { x: 0.11, y: 0.02, z: 0.01, w: 0.16, h: 0.03, d: 0.08, tileTop: AtlasTile.SailCanvas, shade: 0.98 },
       ])
     );
+
+    this.registerModularTimberBlocks();
+    this.registerAquaticAndVillagerLife();
+  }
+
+  private registerModularTimberBlocks(): void {
+    // Shared 0.50u x 0.50u x 0.50u modular timber proportions (2x2 fine cells, 4 height steps tall)
+    const makeRoomBoxes = (withGroundPilings: boolean): VoxelBoxSpec[] => {
+      const boxes: VoxelBoxSpec[] = [
+        // Main cedar clapboard room volume with warm front/back windows
+        {
+          x: 0,
+          y: 0.02,
+          z: 0,
+          w: 0.48,
+          h: 0.46,
+          d: 0.48,
+          tileTop: AtlasTile.WoodDeck,
+          tileSide: AtlasTile.WoodPlankWall,
+          tileFront: AtlasTile.WoodWindowWarm,
+        },
+        // Top & bottom timber sill plates (exact 0.50u so adjacent blocks kiss seamlessly)
+        { x: 0, y: 0.0, z: 0, w: 0.5, h: 0.04, d: 0.5, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        { x: 0, y: 0.46, z: 0, w: 0.5, h: 0.04, d: 0.5, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        // 4 corner posts
+        { x: -0.225, y: 0.04, z: -0.225, w: 0.05, h: 0.42, d: 0.05, tileTop: AtlasTile.TimberBeam },
+        { x: 0.225, y: 0.04, z: -0.225, w: 0.05, h: 0.42, d: 0.05, tileTop: AtlasTile.TimberBeam },
+        { x: -0.225, y: 0.04, z: 0.225, w: 0.05, h: 0.42, d: 0.05, tileTop: AtlasTile.TimberBeam },
+        { x: 0.225, y: 0.04, z: 0.225, w: 0.05, h: 0.42, d: 0.05, tileTop: AtlasTile.TimberBeam },
+      ];
+      if (withGroundPilings) {
+        boxes.push(
+          { x: -0.2, y: -0.45, z: -0.2, w: 0.08, h: 0.45, d: 0.08, tileTop: AtlasTile.TimberBeam, shade: 0.88 },
+          { x: 0.2, y: -0.45, z: -0.2, w: 0.08, h: 0.45, d: 0.08, tileTop: AtlasTile.TimberBeam, shade: 0.88 },
+          { x: -0.2, y: -0.45, z: 0.2, w: 0.08, h: 0.45, d: 0.08, tileTop: AtlasTile.TimberBeam, shade: 0.88 },
+          { x: 0.2, y: -0.45, z: 0.2, w: 0.08, h: 0.45, d: 0.08, tileTop: AtlasTile.TimberBeam, shade: 0.88 }
+        );
+      }
+      return boxes;
+    };
+
+    this.geometries.set('timber_room', buildCompositeBoxGeometry(makeRoomBoxes(true)));
+    this.geometries.set('timber_room_upper', buildCompositeBoxGeometry(makeRoomBoxes(false)));
+
+    const makeDoorBoxes = (withGroundPilings: boolean): VoxelBoxSpec[] => {
+      const boxes: VoxelBoxSpec[] = [
+        {
+          x: 0,
+          y: 0.02,
+          z: 0,
+          w: 0.48,
+          h: 0.46,
+          d: 0.48,
+          tileTop: AtlasTile.WoodDeck,
+          tileSide: AtlasTile.WoodPlankWall,
+          tileFront: AtlasTile.WoodDoorPanel,
+        },
+        { x: 0, y: 0.0, z: 0, w: 0.5, h: 0.04, d: 0.5, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        { x: 0, y: 0.46, z: 0, w: 0.5, h: 0.04, d: 0.5, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        // Cozy front stoop step & door hood on +Z
+        { x: 0, y: 0.0, z: 0.27, w: 0.28, h: 0.05, d: 0.08, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        { x: 0, y: 0.39, z: 0.26, w: 0.32, h: 0.04, d: 0.07, tileTop: AtlasTile.TimberBeam },
+      ];
+      if (withGroundPilings) {
+        boxes.push(
+          { x: -0.2, y: -0.45, z: -0.2, w: 0.08, h: 0.45, d: 0.08, tileTop: AtlasTile.TimberBeam, shade: 0.88 },
+          { x: 0.2, y: -0.45, z: -0.2, w: 0.08, h: 0.45, d: 0.08, tileTop: AtlasTile.TimberBeam, shade: 0.88 },
+          { x: -0.2, y: -0.45, z: 0.2, w: 0.08, h: 0.45, d: 0.08, tileTop: AtlasTile.TimberBeam, shade: 0.88 },
+          { x: 0.2, y: -0.45, z: 0.2, w: 0.08, h: 0.45, d: 0.08, tileTop: AtlasTile.TimberBeam, shade: 0.88 }
+        );
+      }
+      return boxes;
+    };
+
+    this.geometries.set('timber_door', buildCompositeBoxGeometry(makeDoorBoxes(true)));
+    this.geometries.set('timber_door_upper', buildCompositeBoxGeometry(makeDoorBoxes(false)));
+
+    const makeArchBoxes = (withDeepStilts: boolean): VoxelBoxSpec[] => {
+      const postBottom = withDeepStilts ? -0.75 : 0.0;
+      const postHeight = 0.46 - postBottom;
+      return [
+        // Top timber ring beam + plank ceiling
+        { x: 0, y: 0.44, z: 0, w: 0.5, h: 0.06, d: 0.5, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        // 4 corner posts
+        { x: -0.21, y: postBottom, z: -0.21, w: 0.08, h: postHeight, d: 0.08, tileTop: AtlasTile.TimberBeam },
+        { x: 0.21, y: postBottom, z: -0.21, w: 0.08, h: postHeight, d: 0.08, tileTop: AtlasTile.TimberBeam },
+        { x: -0.21, y: postBottom, z: 0.21, w: 0.08, h: postHeight, d: 0.08, tileTop: AtlasTile.TimberBeam },
+        { x: 0.21, y: postBottom, z: 0.21, w: 0.08, h: postHeight, d: 0.08, tileTop: AtlasTile.TimberBeam },
+        // Arched knee braces
+        { x: -0.13, y: 0.36, z: 0.21, w: 0.1, h: 0.08, d: 0.06, tileTop: AtlasTile.TimberBeam, shade: 0.94 },
+        { x: 0.13, y: 0.36, z: 0.21, w: 0.1, h: 0.08, d: 0.06, tileTop: AtlasTile.TimberBeam, shade: 0.94 },
+        { x: -0.13, y: 0.36, z: -0.21, w: 0.1, h: 0.08, d: 0.06, tileTop: AtlasTile.TimberBeam, shade: 0.94 },
+        { x: 0.13, y: 0.36, z: -0.21, w: 0.1, h: 0.08, d: 0.06, tileTop: AtlasTile.TimberBeam, shade: 0.94 },
+      ];
+    };
+
+    this.geometries.set('timber_arch', buildCompositeBoxGeometry(makeArchBoxes(true)));
+    this.geometries.set('timber_arch_upper', buildCompositeBoxGeometry(makeArchBoxes(false)));
+
+    // 16 context-aware railing bitmask variants for timber_deck (bit0=N(-Z), bit1=E(+X), bit2=S(+Z), bit3=W(-X) open!)
+    for (const upper of [false, true]) {
+      for (let openMask = 0; openMask < 16; openMask++) {
+        const boxes: VoxelBoxSpec[] = [
+          {
+            x: 0,
+            y: 0.04,
+            z: 0,
+            w: 0.5,
+            h: 0.085,
+            d: 0.5,
+            tileTop: AtlasTile.WoodDeck,
+            tileSide: AtlasTile.TimberBeam,
+          },
+        ];
+        if (!upper) {
+          boxes.push(
+            { x: -0.2, y: -0.65, z: -0.2, w: 0.07, h: 0.69, d: 0.07, tileTop: AtlasTile.TimberBeam, shade: 0.9 },
+            { x: 0.2, y: -0.65, z: -0.2, w: 0.07, h: 0.69, d: 0.07, tileTop: AtlasTile.TimberBeam, shade: 0.9 },
+            { x: -0.2, y: -0.65, z: 0.2, w: 0.07, h: 0.69, d: 0.07, tileTop: AtlasTile.TimberBeam, shade: 0.9 },
+            { x: 0.2, y: -0.65, z: 0.2, w: 0.07, h: 0.69, d: 0.07, tileTop: AtlasTile.TimberBeam, shade: 0.9 }
+          );
+        }
+        // Add wooden railings only on edges NOT connected to an adjacent timber block
+        const openN = (openMask & 1) !== 0;
+        const openE = (openMask & 2) !== 0;
+        const openS = (openMask & 4) !== 0;
+        const openW = (openMask & 8) !== 0;
+
+        if (!openN) {
+          boxes.push(
+            { x: 0, y: 0.24, z: -0.225, w: 0.48, h: 0.035, d: 0.035, tileTop: AtlasTile.TimberBeam },
+            { x: -0.18, y: 0.125, z: -0.225, w: 0.04, h: 0.12, d: 0.04, tileTop: AtlasTile.TimberBeam },
+            { x: 0.18, y: 0.125, z: -0.225, w: 0.04, h: 0.12, d: 0.04, tileTop: AtlasTile.TimberBeam }
+          );
+        }
+        if (!openS) {
+          boxes.push(
+            { x: 0, y: 0.24, z: 0.225, w: 0.48, h: 0.035, d: 0.035, tileTop: AtlasTile.TimberBeam },
+            { x: -0.18, y: 0.125, z: 0.225, w: 0.04, h: 0.12, d: 0.04, tileTop: AtlasTile.TimberBeam },
+            { x: 0.18, y: 0.125, z: 0.225, w: 0.04, h: 0.12, d: 0.04, tileTop: AtlasTile.TimberBeam }
+          );
+        }
+        if (!openE) {
+          boxes.push(
+            { x: 0.225, y: 0.24, z: 0, w: 0.035, h: 0.035, d: 0.48, tileTop: AtlasTile.TimberBeam },
+            { x: 0.225, y: 0.125, z: -0.18, w: 0.04, h: 0.12, d: 0.04, tileTop: AtlasTile.TimberBeam },
+            { x: 0.225, y: 0.125, z: 0.18, w: 0.04, h: 0.12, d: 0.04, tileTop: AtlasTile.TimberBeam }
+          );
+        }
+        if (!openW) {
+          boxes.push(
+            { x: -0.225, y: 0.24, z: 0, w: 0.035, h: 0.035, d: 0.48, tileTop: AtlasTile.TimberBeam },
+            { x: -0.225, y: 0.125, z: -0.18, w: 0.04, h: 0.12, d: 0.04, tileTop: AtlasTile.TimberBeam },
+            { x: -0.225, y: 0.125, z: 0.18, w: 0.04, h: 0.12, d: 0.04, tileTop: AtlasTile.TimberBeam }
+          );
+        }
+        const key = upper ? `timber_deck_upper_${openMask}` : `timber_deck_${openMask}`;
+        this.geometries.set(key, buildCompositeBoxGeometry(boxes));
+      }
+    }
+    // Default preview geometry alias
+    this.geometries.set('timber_deck', this.geometries.get('timber_deck_0')!);
+
+    // Wooden Stairs (4 crisp treads rising +0.50u from +Z foot toward -Z top)
+    this.geometries.set(
+      'timber_stairs',
+      buildCompositeBoxGeometry([
+        { x: 0, y: 0.0, z: 0.1875, w: 0.46, h: 0.125, d: 0.125, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        { x: 0, y: 0.0, z: 0.0625, w: 0.46, h: 0.25, d: 0.125, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        { x: 0, y: 0.0, z: -0.0625, w: 0.46, h: 0.375, d: 0.125, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        { x: 0, y: 0.0, z: -0.1875, w: 0.46, h: 0.5, d: 0.125, tileTop: AtlasTile.WoodDeck, tileSide: AtlasTile.TimberBeam },
+        // Side stringers
+        { x: -0.23, y: 0.14, z: 0.0, w: 0.04, h: 0.28, d: 0.48, tileTop: AtlasTile.TimberBeam },
+        { x: 0.23, y: 0.14, z: 0.0, w: 0.04, h: 0.28, d: 0.48, tileTop: AtlasTile.TimberBeam },
+      ])
+    );
+
+    // Pitched Gable Cedar Shingle Roof (ridge runs along Z so side-by-side along Z forms continuous ridge!)
+    this.geometries.set(
+      'timber_roof_gable',
+      buildCompositeBoxGeometry([
+        { x: 0, y: 0.0, z: 0, w: 0.56, h: 0.09, d: 0.5, tileTop: AtlasTile.WoodShingleRoof, tileFront: AtlasTile.WoodPlankWall, shade: 0.96 },
+        { x: 0, y: 0.09, z: 0, w: 0.44, h: 0.09, d: 0.5, tileTop: AtlasTile.WoodShingleRoof, tileFront: AtlasTile.WoodPlankWall, shade: 0.99 },
+        { x: 0, y: 0.18, z: 0, w: 0.32, h: 0.09, d: 0.5, tileTop: AtlasTile.WoodShingleRoof, tileFront: AtlasTile.WoodPlankWall, shade: 1.02 },
+        { x: 0, y: 0.27, z: 0, w: 0.2, h: 0.09, d: 0.5, tileTop: AtlasTile.WoodShingleRoof, tileFront: AtlasTile.WoodPlankWall, shade: 1.05 },
+        { x: 0, y: 0.36, z: 0, w: 0.09, h: 0.08, d: 0.5, tileTop: AtlasTile.TimberBeam, shade: 1.06 },
+      ])
+    );
+
+    // Peaked 4-Slope Hip Roof Cap
+    this.geometries.set(
+      'timber_roof_hip',
+      buildCompositeBoxGeometry([
+        { x: 0, y: 0.0, z: 0, w: 0.56, h: 0.09, d: 0.56, tileTop: AtlasTile.WoodShingleRoof, shade: 0.96 },
+        { x: 0, y: 0.09, z: 0, w: 0.43, h: 0.09, d: 0.43, tileTop: AtlasTile.WoodShingleRoof, shade: 0.99 },
+        { x: 0, y: 0.18, z: 0, w: 0.3, h: 0.09, d: 0.3, tileTop: AtlasTile.WoodShingleRoof, shade: 1.03 },
+        { x: 0, y: 0.27, z: 0, w: 0.17, h: 0.09, d: 0.17, tileTop: AtlasTile.WoodShingleRoof, shade: 1.06 },
+        { x: 0, y: 0.36, z: 0, w: 0.07, h: 0.09, d: 0.07, tileTop: AtlasTile.TimberBeam, shade: 1.08 },
+      ])
+    );
+  }
+
+  private registerAquaticAndVillagerLife(): void {
+    // Shimmering shallows tropical fish (faces +Z)
+    this.geometries.set(
+      'fish_tropical',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.015, z: 0.015, w: 0.045, h: 0.035, d: 0.1, tileTop: AtlasTile.CoralFish, shade: 1.05 },
+        { x: 0, y: -0.01, z: -0.055, w: 0.02, h: 0.045, d: 0.045, tileTop: AtlasTile.CoralFish, shade: 0.95 },
+      ])
+    );
+
+    // Leaping coastal dolphin (faces +Z)
+    this.geometries.set(
+      'dolphin',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.04, z: 0.02, w: 0.12, h: 0.11, d: 0.36, tileTop: AtlasTile.MarineSlate },
+        { x: 0, y: -0.02, z: 0.24, w: 0.07, h: 0.06, d: 0.11, tileTop: AtlasTile.MarineSlate, shade: 1.03 },
+        // Dorsal fin & tail flukes
+        { x: 0, y: 0.06, z: -0.02, w: 0.03, h: 0.08, d: 0.09, tileTop: AtlasTile.MarineSlate, shade: 0.92 },
+        { x: 0, y: -0.02, z: -0.2, w: 0.2, h: 0.03, d: 0.08, tileTop: AtlasTile.MarineSlate, shade: 0.94 },
+      ])
+    );
+
+    // Patrolling dorsal shark fin (faces +Z)
+    this.geometries.set(
+      'shark_fin',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.02, z: 0.02, w: 0.04, h: 0.12, d: 0.15, tileTop: AtlasTile.MarineSlate, shade: 0.9 },
+        { x: 0, y: 0.09, z: -0.01, w: 0.03, h: 0.09, d: 0.09, tileTop: AtlasTile.MarineSlate, shade: 0.85 },
+      ])
+    );
+
+    // Deep-sea breaching humpback whale (faces +Z)
+    this.geometries.set(
+      'whale_humpback',
+      buildCompositeBoxGeometry([
+        // Slate upper body & head
+        { x: 0, y: 0.04, z: 0.12, w: 0.52, h: 0.34, d: 1.05, tileTop: AtlasTile.MarineSlate },
+        { x: 0, y: 0.06, z: 0.78, w: 0.42, h: 0.24, d: 0.34, tileTop: AtlasTile.MarineSlate, shade: 1.02 },
+        // Pale pleated belly
+        { x: 0, y: -0.08, z: 0.18, w: 0.46, h: 0.13, d: 0.98, tileTop: AtlasTile.SailCanvas, shade: 0.98 },
+        // Tail peduncle & broad flukes
+        { x: 0, y: 0.05, z: -0.58, w: 0.28, h: 0.22, d: 0.42, tileTop: AtlasTile.MarineSlate, shade: 0.95 },
+        { x: 0, y: 0.08, z: -0.88, w: 0.78, h: 0.06, d: 0.24, tileTop: AtlasTile.MarineSlate, shade: 0.92 },
+        // Long white-edged pectoral flippers
+        { x: -0.44, y: -0.02, z: 0.22, w: 0.42, h: 0.05, d: 0.18, tileTop: AtlasTile.SailCanvas },
+        { x: 0.44, y: -0.02, z: 0.22, w: 0.42, h: 0.05, d: 0.18, tileTop: AtlasTile.SailCanvas },
+      ])
+    );
+
+    // Miniature Autonomous Villager — split into tintable tunic body + natural rosy head/hat (2 draw calls total!)
+    this.geometries.set(
+      'villager_body',
+      buildCompositeBoxGeometry([
+        // Little boots
+        { x: -0.032, y: 0.0, z: 0, w: 0.045, h: 0.045, d: 0.065, tileTop: AtlasTile.VillagerCloth, shade: 0.55 },
+        { x: 0.032, y: 0.0, z: 0, w: 0.045, h: 0.045, d: 0.065, tileTop: AtlasTile.VillagerCloth, shade: 0.55 },
+        // Cozy tunic torso & sleeves (tinted via InstancedMesh.setColorAt)
+        { x: 0, y: 0.045, z: 0, w: 0.125, h: 0.12, d: 0.095, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
+        { x: -0.08, y: 0.065, z: 0, w: 0.035, h: 0.09, d: 0.05, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
+        { x: 0.08, y: 0.065, z: 0, w: 0.035, h: 0.09, d: 0.05, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_head',
+      buildCompositeBoxGeometry([
+        // Rosy voxel head
+        { x: 0, y: 0.165, z: 0, w: 0.105, h: 0.095, d: 0.105, tileTop: AtlasTile.VillagerSkin, shade: 1.0 },
+        // Cozy sun-hat brim & crown
+        { x: 0, y: 0.255, z: 0, w: 0.145, h: 0.022, d: 0.145, tileTop: AtlasTile.SandTop, shade: 1.02 },
+        { x: 0, y: 0.275, z: 0, w: 0.09, h: 0.03, d: 0.09, tileTop: AtlasTile.TimberBeam, shade: 1.05 },
+      ])
+    );
   }
 }

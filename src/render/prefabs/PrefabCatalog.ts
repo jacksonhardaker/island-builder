@@ -2,6 +2,8 @@ import { GameIconName } from '../../ui/GameIcons';
 
 export type PlacementSurfaceRule = 'dry_land' | 'water_only' | 'shore_or_shallow' | 'any';
 
+export type BuildSubCategory = 'structures' | 'timber';
+
 export type PrefabTag =
   | 'tree'
   | 'flower'
@@ -13,7 +15,10 @@ export type PrefabTag =
   | 'watercraft'
   | 'pier'
   | 'bridge'
-  | 'light';
+  | 'light'
+  | 'timber_module'
+  | 'timber_room_unit'
+  | 'timber_roof';
 
 export interface PrefabMetadata {
   id: string;
@@ -21,12 +26,19 @@ export interface PrefabMetadata {
   icon: GameIconName;
   hint: string;
   category: 'flora' | 'buildings' | 'hidden';
+  buildSubCategory?: BuildSubCategory;
   surfaceRule: PlacementSurfaceRule;
   clearanceRadiusCells: number;
   levelPadRadiusCells: number;
   rotatable: boolean;
   tags: PrefabTag[];
   unlockTier: number;
+  /** True for 2x2-cell (0.50u x 0.50u) combinable/stackable wooden building blocks */
+  isModularTimber?: boolean;
+  /** Height contributed in 0.125u steps when another piece stacks on top of this module */
+  stackHeightSteps?: number;
+  /** Whether another modular piece can be stacked on top of this module */
+  acceptsStackOnTop?: boolean;
 }
 
 export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
@@ -149,13 +161,14 @@ export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
     unlockTier: 4,
   },
 
-  // BUILDINGS & STRUCTURES
+  // PRESET BUILDINGS & STRUCTURES
   {
     id: 'cottage',
     label: 'Cottage',
     icon: 'house',
     hint: 'Cozy timber cottage with chimney puffs & dusk glow',
     category: 'buildings',
+    buildSubCategory: 'structures',
     surfaceRule: 'dry_land',
     clearanceRadiusCells: 3,
     levelPadRadiusCells: 2,
@@ -169,6 +182,7 @@ export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
     icon: 'wooden-pier',
     hint: 'Cedar waterfront dock over shallow shores',
     category: 'buildings',
+    buildSubCategory: 'structures',
     surfaceRule: 'shore_or_shallow',
     clearanceRadiusCells: 2,
     levelPadRadiusCells: 0,
@@ -182,6 +196,7 @@ export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
     icon: 'lantern-flame',
     hint: 'Warm wooden post lantern for evening paths',
     category: 'buildings',
+    buildSubCategory: 'structures',
     surfaceRule: 'dry_land',
     clearanceRadiusCells: 1,
     levelPadRadiusCells: 0,
@@ -195,6 +210,7 @@ export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
     icon: 'windmill',
     hint: 'Hilltop timber windmill with spinning sails',
     category: 'buildings',
+    buildSubCategory: 'structures',
     surfaceRule: 'dry_land',
     clearanceRadiusCells: 3,
     levelPadRadiusCells: 2,
@@ -208,6 +224,7 @@ export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
     icon: 'lighthouse',
     hint: 'Striped coastal lighthouse with rotating warm beacon',
     category: 'buildings',
+    buildSubCategory: 'structures',
     surfaceRule: 'dry_land',
     clearanceRadiusCells: 3,
     levelPadRadiusCells: 2,
@@ -221,6 +238,7 @@ export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
     icon: 'wood-canoe',
     hint: 'Wooden rowboat that gently bobs on coves & lakes',
     category: 'buildings',
+    buildSubCategory: 'structures',
     surfaceRule: 'water_only',
     clearanceRadiusCells: 2,
     levelPadRadiusCells: 0,
@@ -234,12 +252,134 @@ export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
     icon: 'pagoda',
     hint: 'Open-air sanctuary garden pavilion',
     category: 'buildings',
+    buildSubCategory: 'structures',
     surfaceRule: 'dry_land',
     clearanceRadiusCells: 3,
     levelPadRadiusCells: 2,
     rotatable: true,
     tags: ['landmark', 'building', 'light'],
     unlockTier: 4,
+  },
+
+  // MODULAR WOODEN BUILDING BLOCKS (Phase 2 — Side-by-Side & Stackable)
+  {
+    id: 'timber_room',
+    label: 'Room',
+    icon: 'wood-cabin',
+    hint: 'Cedar room block — combine side-by-side or stack multi-story!',
+    category: 'buildings',
+    buildSubCategory: 'timber',
+    surfaceRule: 'dry_land',
+    clearanceRadiusCells: 0,
+    levelPadRadiusCells: 0,
+    rotatable: true,
+    tags: ['building', 'timber_module', 'timber_room_unit', 'light'],
+    unlockTier: 2,
+    isModularTimber: true,
+    stackHeightSteps: 4,
+    acceptsStackOnTop: true,
+  },
+  {
+    id: 'timber_door',
+    label: 'Doorway',
+    icon: 'wooden-door',
+    hint: 'Timber entry room with framed wooden door — stackable',
+    category: 'buildings',
+    buildSubCategory: 'timber',
+    surfaceRule: 'dry_land',
+    clearanceRadiusCells: 0,
+    levelPadRadiusCells: 0,
+    rotatable: true,
+    tags: ['building', 'timber_module', 'timber_room_unit'],
+    unlockTier: 2,
+    isModularTimber: true,
+    stackHeightSteps: 4,
+    acceptsStackOnTop: true,
+  },
+  {
+    id: 'timber_arch',
+    label: 'Stilt Arch',
+    icon: 'wood-beam',
+    hint: 'Open timber stilt/arcade base — stack rooms above on land or shallows!',
+    category: 'buildings',
+    buildSubCategory: 'timber',
+    surfaceRule: 'shore_or_shallow',
+    clearanceRadiusCells: 0,
+    levelPadRadiusCells: 0,
+    rotatable: true,
+    tags: ['building', 'timber_module', 'pier'],
+    unlockTier: 2,
+    isModularTimber: true,
+    stackHeightSteps: 4,
+    acceptsStackOnTop: true,
+  },
+  {
+    id: 'timber_deck',
+    label: 'Deck',
+    icon: 'planks',
+    hint: 'Wooden porch or rooftop balcony with auto-merging railings',
+    category: 'buildings',
+    buildSubCategory: 'timber',
+    surfaceRule: 'shore_or_shallow',
+    clearanceRadiusCells: 0,
+    levelPadRadiusCells: 0,
+    rotatable: false,
+    tags: ['building', 'timber_module'],
+    unlockTier: 2,
+    isModularTimber: true,
+    stackHeightSteps: 1,
+    acceptsStackOnTop: true,
+  },
+  {
+    id: 'timber_stairs',
+    label: 'Stairs',
+    icon: '3d-stairs',
+    hint: 'Wooden steps linking ground to decks or upper stories',
+    category: 'buildings',
+    buildSubCategory: 'timber',
+    surfaceRule: 'dry_land',
+    clearanceRadiusCells: 0,
+    levelPadRadiusCells: 0,
+    rotatable: true,
+    tags: ['building', 'timber_module'],
+    unlockTier: 2,
+    isModularTimber: true,
+    stackHeightSteps: 4,
+    acceptsStackOnTop: false,
+  },
+  {
+    id: 'timber_roof_gable',
+    label: 'Gable Roof',
+    icon: 'barn',
+    hint: 'Pitched cedar shingle roof — place in rows for long ridge roofs!',
+    category: 'buildings',
+    buildSubCategory: 'timber',
+    surfaceRule: 'dry_land',
+    clearanceRadiusCells: 0,
+    levelPadRadiusCells: 0,
+    rotatable: true,
+    tags: ['building', 'timber_module', 'timber_roof'],
+    unlockTier: 2,
+    isModularTimber: true,
+    stackHeightSteps: 4,
+    acceptsStackOnTop: false,
+  },
+  {
+    id: 'timber_roof_hip',
+    label: 'Hip Roof',
+    icon: 'hut',
+    hint: 'Peaked 4-slope shingle roof cap for cabins & towers (roofs attract villagers!)',
+    category: 'buildings',
+    buildSubCategory: 'timber',
+    surfaceRule: 'dry_land',
+    clearanceRadiusCells: 0,
+    levelPadRadiusCells: 0,
+    rotatable: false,
+    tags: ['building', 'timber_module', 'timber_roof'],
+    unlockTier: 2,
+    isModularTimber: true,
+    stackHeightSteps: 4,
+    acceptsStackOnTop: false,
   },
 
   // AUTO-GENERATED / SYSTEM PREFABS
@@ -254,12 +394,10 @@ export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
     levelPadRadiusCells: 0,
     rotatable: true,
     tags: ['bridge'],
-    unlockTier: 2,
+    unlockTier: 0,
   },
 ];
 
-const PREFAB_MAP = new Map<string, PrefabMetadata>(PREFAB_CATALOG.map((p) => [p.id, p]));
-
-export function getPrefabMetadata(prefabId: string): PrefabMetadata | undefined {
-  return PREFAB_MAP.get(prefabId);
+export function getPrefabMetadata(id: string): PrefabMetadata | undefined {
+  return PREFAB_CATALOG.find((p) => p.id === id);
 }

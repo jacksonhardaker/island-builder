@@ -33,6 +33,15 @@ export enum AtlasTile {
   FoliageCherry = 21,
   LighthouseStripe = 22,
   SailCanvas = 23,
+
+  WoodPlankWall = 24,
+  WoodWindowWarm = 25,
+  WoodDoorPanel = 26,
+  WoodShingleRoof = 27,
+  MarineSlate = 28,
+  CoralFish = 29,
+  VillagerSkin = 30,
+  VillagerCloth = 31,
 }
 
 export interface TileUVRect {
@@ -406,6 +415,99 @@ export function createPixelAtlasTexture(): THREE.DataTexture {
         const vein = Math.abs(x - 32) <= 1 || Math.abs(y - 32) <= 1;
         setHex(AtlasTile.LilyPad, x, y, vein ? '#469641' : '#5ec258', 3);
       }
+    }
+  }
+
+  // 24, 25, 26: Warm Cedar Clapboard Wall, Mullioned Timber Window, and Framed Wooden Door
+  for (let y = 0; y < TILE_PX; y++) {
+    const plankIdx = Math.floor(y / 8);
+    const localY = y % 8;
+    const buttJointX = (plankIdx * 23 + 11) % TILE_PX;
+    for (let x = 0; x < TILE_PX; x++) {
+      const grain = tileableNoise(x * 0.5, y * 2.0, 10, 401);
+      const isSeam = localY === 0 || (Math.abs(x - buttJointX) <= 0 && localY < 7);
+      const isTrim = x <= 2 || x >= 61;
+      const plankBase = mixRgb(hexToRgb('#a66e3f'), hexToRgb('#c48852'), grain);
+      const wallRgb = isTrim
+        ? hexToRgb('#6e4627')
+        : isSeam
+        ? hexToRgb('#7a4e2c')
+        : plankBase;
+
+      setRgb(AtlasTile.WoodPlankWall, x, y, wallRgb, 2);
+
+      // 25: Warm glowing 4-pane timber window
+      const inWin = x >= 15 && x <= 48 && y >= 14 && y <= 46;
+      const winMullion = (x >= 30 && x <= 33) || (y >= 29 && y <= 32);
+      const winFrame = inWin && (x <= 18 || x >= 45 || y <= 17 || y >= 43 || winMullion);
+      const winSill = x >= 12 && x <= 51 && y >= 47 && y <= 51;
+      if (winSill) {
+        setHex(AtlasTile.WoodWindowWarm, x, y, '#633d22', 2);
+      } else if (winFrame) {
+        setHex(AtlasTile.WoodWindowWarm, x, y, '#5c381e', 2);
+      } else if (inWin) {
+        const glow = mixRgb(hexToRgb('#ffd166'), hexToRgb('#fff2bd'), (64 - y) / 64);
+        setRgb(AtlasTile.WoodWindowWarm, x, y, glow, 2);
+      } else {
+        setRgb(AtlasTile.WoodWindowWarm, x, y, wallRgb, 2);
+      }
+
+      // 26: Framed cedar doorway with brass latch
+      const inDoor = x >= 16 && x <= 47 && y >= 10;
+      const doorFrame = inDoor && (x <= 19 || x >= 44 || y <= 13);
+      const doorLatch = x >= 39 && x <= 41 && y >= 35 && y <= 38;
+      const doorPlankGroove = inDoor && (x === 26 || x === 32 || x === 38);
+      if (doorLatch) {
+        setHex(AtlasTile.WoodDoorPanel, x, y, '#f4c552', 1);
+      } else if (doorFrame) {
+        setHex(AtlasTile.WoodDoorPanel, x, y, '#59361d', 2);
+      } else if (inDoor) {
+        setHex(AtlasTile.WoodDoorPanel, x, y, doorPlankGroove ? '#663f23' : '#825230', 2);
+      } else {
+        setRgb(AtlasTile.WoodDoorPanel, x, y, wallRgb, 2);
+      }
+    }
+  }
+
+  // 27: Layered Weathered Cedar Roof Shingles
+  for (let y = 0; y < TILE_PX; y++) {
+    const course = Math.floor(y / 8);
+    const localY = y % 8;
+    const shift = (course % 2) * 6;
+    for (let x = 0; x < TILE_PX; x++) {
+      const localX = (x + shift) % 12;
+      const shadowLip = localY === 0;
+      const sideGap = localX === 0;
+      const tone = tileableNoise(x, y, 8, 433);
+      const shingleRgb = shadowLip
+        ? hexToRgb('#4f311c')
+        : sideGap
+        ? hexToRgb('#613d24')
+        : mixRgb(hexToRgb('#7c5032'), hexToRgb('#996643'), tone);
+      setRgb(AtlasTile.WoodShingleRoof, x, y, shingleRgb, 3);
+    }
+  }
+
+  // 28, 29, 30, 31: Marine Slate, Shimmering Coral Fish, Villager Skin & Neutral Tunic
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const nMarine = tileableNoise(x, y, 8, 457);
+      setRgb(AtlasTile.MarineSlate, x, y, mixRgb(hexToRgb('#48657a'), hexToRgb('#6e90a8'), nMarine), 2);
+
+      const nFish = tileableNoise(x, y, 10, 479);
+      setRgb(AtlasTile.CoralFish, x, y, mixRgb(hexToRgb('#ff8c42'), hexToRgb('#ffd166'), nFish), 3);
+
+      setRgb(AtlasTile.VillagerSkin, x, y, mixRgb(hexToRgb('#f0bfa0'), hexToRgb('#f7cfb6'), nMarine * 0.5), 1);
+
+      const weave = ((x + y) & 3) === 0 ? 0.95 : 1.0;
+      const clothBase = mixRgb(hexToRgb('#e6e2d8'), hexToRgb('#f7f4eb'), nFish * 0.5);
+      setRgb(
+        AtlasTile.VillagerCloth,
+        x,
+        y,
+        [Math.round(clothBase[0] * weave), Math.round(clothBase[1] * weave), Math.round(clothBase[2] * weave)],
+        1
+      );
     }
   }
 
