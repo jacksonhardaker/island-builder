@@ -10,6 +10,7 @@ import {
   collectBenchmarkMetrics,
 } from './debug/VisualBenchmarkScene';
 import { GestureController } from './input/GestureController';
+import { initPwaUpdateManager } from './pwa/PwaUpdateManager';
 import { GraphicsQuality, SceneManager } from './render/SceneManager';
 import { IslandSaveStore, SavedIslandRecord } from './storage/IslandSaveStore';
 import { AppViewMode, HudController } from './ui/HudController';
@@ -374,6 +375,37 @@ async function bootstrap(): Promise<void> {
       hudRoot.style.display = 'none';
     }
   }
+
+  const flushAutosaveSafely = async () => {
+    if (!benchPreset && appViewMode === 'island') {
+      await persistActiveIslandNow();
+    } else if (!benchPreset) {
+      saveStore.saveArchipelagoMeta({
+        highestUnlockedTier: progression.getHighestUnlockedTier(),
+        sandboxMode: progression.isSandboxMode(),
+      });
+    }
+  };
+
+  // Flush any debounced island edits when backgrounding on iPadOS / mobile PWA
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && saveTimer !== null) {
+      void flushAutosaveSafely();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    if (saveTimer !== null) {
+      void flushAutosaveSafely();
+    }
+  });
+
+  // Register prompt-mode PWA service worker with foreground/periodic checks & safe autosave-before-reload
+  initPwaUpdateManager({
+    onUpdateAvailable: (applyUpdateAndReload) => {
+      hud.showPwaUpdateToast(applyUpdateAndReload);
+    },
+    onBeforeReload: flushAutosaveSafely,
+  });
 
   window.addEventListener('resize', () => {
     sceneManager.handleResize();

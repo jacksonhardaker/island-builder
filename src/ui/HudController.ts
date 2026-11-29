@@ -109,6 +109,10 @@ export class HudController {
   private milestonePopover!: HTMLElement;
   private saveModal!: HTMLElement;
   private toastEl!: HTMLElement;
+  private pwaUpdateToast!: HTMLElement;
+  private pwaReloadBtn!: HTMLButtonElement;
+  private pwaDismissBtn!: HTMLButtonElement;
+  private pwaReloadAction: (() => Promise<void>) | null = null;
   private timeSlider!: HTMLInputElement;
   private hintBanner!: HTMLElement;
   private sizeGroup!: HTMLElement;
@@ -199,6 +203,15 @@ export class HudController {
       <div class="milestone-popover hidden" id="milestone-popover"></div>
 
       <div class="milestone-toast hidden" id="milestone-toast" role="status" aria-live="polite"></div>
+
+      <div class="pwa-update-toast hidden" id="pwa-update-toast" role="status" aria-live="polite">
+        <span class="pwa-toast-icon">${renderGameIcon('sparkles', 'gi-icon gi-sm')}</span>
+        <span class="pwa-toast-text">Update available</span>
+        <button class="pwa-reload-btn" id="btn-pwa-reload" type="button">Reload</button>
+        <button class="pwa-dismiss-btn" id="btn-pwa-dismiss" type="button" title="Dismiss" aria-label="Dismiss update notice">
+          ${renderGameIcon('cancel', 'gi-icon gi-xs')}
+        </button>
+      </div>
 
       <div class="archipelago-labels-layer" id="archipelago-labels-layer"></div>
 
@@ -325,6 +338,9 @@ export class HudController {
     this.milestonePopover = this.root.querySelector('#milestone-popover')!;
     this.saveModal = this.root.querySelector('#save-modal')!;
     this.toastEl = this.root.querySelector('#milestone-toast')!;
+    this.pwaUpdateToast = this.root.querySelector('#pwa-update-toast')!;
+    this.pwaReloadBtn = this.root.querySelector('#btn-pwa-reload')!;
+    this.pwaDismissBtn = this.root.querySelector('#btn-pwa-dismiss')!;
     this.timeSlider = this.root.querySelector('.time-slider')!;
     this.hintBanner = this.root.querySelector('#tool-hint-text')!;
     this.sizeGroup = this.root.querySelector('#size-group')!;
@@ -335,6 +351,18 @@ export class HudController {
     this.hudBottom = this.root.querySelector('#hud-bottom')!;
     this.archipelagoLabelsLayer = this.root.querySelector('#archipelago-labels-layer')!;
     this.archipelagoFooter = this.root.querySelector('#archipelago-footer')!;
+
+    this.pwaReloadBtn.addEventListener('click', () => {
+      if (!this.pwaReloadAction) return;
+      this.pwaReloadBtn.disabled = true;
+      this.pwaDismissBtn.disabled = true;
+      this.pwaReloadBtn.textContent = 'Saving…';
+      void this.pwaReloadAction();
+    });
+
+    this.pwaDismissBtn.addEventListener('click', () => {
+      this.pwaUpdateToast.classList.add('hidden');
+    });
 
     this.root.querySelectorAll<HTMLButtonElement>('.viewport-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -854,5 +882,13 @@ export class HudController {
   public syncHistoryState(canUndo: boolean, canRedo: boolean): void {
     this.undoBtn.disabled = !canUndo;
     this.redoBtn.disabled = !canRedo;
+  }
+
+  public showPwaUpdateToast(onConfirmReload: () => Promise<void>): void {
+    this.pwaReloadAction = onConfirmReload;
+    this.pwaReloadBtn.disabled = false;
+    this.pwaDismissBtn.disabled = false;
+    this.pwaReloadBtn.textContent = 'Reload';
+    this.pwaUpdateToast.classList.remove('hidden');
   }
 }
