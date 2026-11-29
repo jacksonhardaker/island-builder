@@ -55,6 +55,7 @@ interface LightEmitterSpec {
   maxInt: number;
   cutoff: number;
   priorityBoost: number;
+  isHighBeacon?: boolean;
 }
 
 const LANTERN_TEX_SIZE = 256;
@@ -82,6 +83,8 @@ export class SceneManager {
   // Baked O(1) Lantern Lightmap (used for all lights in Performance mode, and distant >24 overflow in High mode!)
   private readonly lanternTexData = new Uint8Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE * 4);
   private readonly lanternFloatAccum = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE * 3);
+  private readonly lanternSourceYAccum = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
+  private readonly lanternWeightAccum = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
   private readonly lanternHeightCache = new Uint8Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
   private readonly lanternTexture: THREE.DataTexture;
   private readonly sharedShaderUniforms = {
@@ -95,6 +98,7 @@ export class SceneManager {
   private readonly swayPropMaterial: THREE.MeshStandardMaterial;
   private readonly floatPropMaterial: THREE.MeshStandardMaterial;
   private readonly boatPropMaterial: THREE.MeshStandardMaterial;
+  private readonly beaconMaterial: THREE.MeshBasicMaterial;
   private readonly ghostMaterial: THREE.MeshBasicMaterial;
 
   private readonly chunkMeshes = new Map<string, THREE.Mesh>();
@@ -102,6 +106,7 @@ export class SceneManager {
   private readonly propGroup = new THREE.Group();
   private readonly instancedBatches: THREE.InstancedMesh[] = [];
   private rotorBatch: THREE.InstancedMesh | null = null;
+  private beaconBatch: THREE.InstancedMesh | null = null;
   private rotorStates: RotorInstanceState[] = [];
 
   private readonly ambientGroup = new THREE.Group();
@@ -223,6 +228,11 @@ export class SceneManager {
     this.swayPropMaterial = this.createLitVoxelMaterial(0.82, 0.03, 'sway');
     this.floatPropMaterial = this.createLitVoxelMaterial(0.82, 0.03, 'float');
     this.boatPropMaterial = this.createLitVoxelMaterial(0.82, 0.03, 'boat');
+    this.beaconMaterial = new THREE.MeshBasicMaterial({
+      color: '#ffe999',
+      transparent: true,
+      opacity: 0,
+    });
 
     this.ghostMaterial = new THREE.MeshBasicMaterial({
       color: '#9effb8',
@@ -439,10 +449,11 @@ export class SceneManager {
           if (lUv.x > 0.002 && lUv.x < 0.998 && lUv.y > 0.002 && lUv.y < 0.998) {
             vec4 lSample = texture2D(uLanternTex, lUv);
             vec3 bakedIrr = lSample.rgb * ${LANTERN_HDR_RANGE.toFixed(1)} * uLanternStrength;
-            float groundY = lSample.a * 12.0;
-            float hAboveGround = max(0.0, vLanternWorldPos.y - groundY);
-            float verticalFalloff = exp(-max(0.0, hAboveGround - 0.48) * 2.1);
-            float roofMask = 1.0 - smoothstep(0.62, 0.92, hAboveGround) * max(0.0, vLanternWorldNormal.y) * 0.88;
+            float sourceY = lSample.a * 16.0;
+            float aboveSource = max(0.0, vLanternWorldPos.y - sourceY);
+            float belowSource = max(0.0, sourceY - vLanternWorldPos.y);
+            float verticalFalloff = exp(-max(0.0, aboveSource - 0.18) * 2.3) * exp(-max(0.0, belowSource - 2.2) * 0.55);
+            float roofMask = 1.0 - smoothstep(0.18, 0.55, aboveSource) * max(0.0, vLanternWorldNormal.y) * 0.88;
             float sideBoost = mix(1.28, 0.92, abs(vLanternWorldNormal.y));
             reflectedLight.directDiffuse += bakedIrr * verticalFalloff * roofMask * sideBoost * BRDF_Lambert( material.diffuseColor );
           }
@@ -558,18 +569,63 @@ export class SceneManager {
     }
   }
 
+  private sampleSmoothSurfaceY(world: ChunkedWorld, worldX: number, worldZ: number): number {
+    const gx = worldX / BLOCK_WORLD_SIZE - 0.5;
+    const gz = worldZ / BLOCK_WORLD_SIZE - 0.5;
+    const x0 = Math.floor(gx);
+    const z0 = Math.floor(gz);
+    const fx = gx - x0;
+    const fz = gz - z0;
+
+    const cellY = (cx: number, cz: number): number => {
+      const h = world.getHeight(cx, cz);
+      const w = world.getWaterLevel(cx, cz);
+      return Math.max(stepsToWorldY(h), w > h ? waterStepsToWorldY(w) : 0);
+    };
+
+    const y00 = cellY(x0, z0);
+    const y10 = cellY(x0 + 1, z0);
+    const y01 = cellY(x0, z0 + 1);
+    const y11 = cellY(x0 + 1, z0 + 1);
+
+    const y0 = y00 + (y10 - y00) * fx;
+    const y1 = y01 + (y11 - y01) * fx;
+    return y0 + (y1 - y0) * fz;
+  }
+
   public setBrushCursor(wx: number | null, wz: number | null, world: ChunkedWorld, radiusCells: number): void {
-    this.clearPlacementPreview();
-    if (wx === null || wz === null || !world.isWithinPlayableBounds(wx, wz)) {
+    if (wx === null || wz === null) {
+      this.clearPlacementPreview();
       this.brushCursorGroup.visible = false;
       return;
     }
-    const h = world.getHeight(wx, wz);
-    const w = world.getWaterLevel(wx, wz);
-    const surfaceY = Math.max(stepsToWorldY(h), w > h ? waterStepsToWorldY(w) : 0);
+    this.setBrushCursorWorld(
+      cellToWorldX(wx) + BLOCK_WORLD_SIZE * 0.5,
+      cellToWorldZ(wz) + BLOCK_WORLD_SIZE * 0.5,
+      world,
+      radiusCells
+    );
+  }
 
-    const worldX = cellToWorldX(wx) + BLOCK_WORLD_SIZE * 0.5;
-    const worldZ = cellToWorldZ(wz) + BLOCK_WORLD_SIZE * 0.5;
+  public setBrushCursorWorld(
+    worldX: number | null,
+    worldZ: number | null,
+    world: ChunkedWorld,
+    radiusCells: number
+  ): void {
+    this.clearPlacementPreview();
+    if (worldX === null || worldZ === null) {
+      this.brushCursorGroup.visible = false;
+      return;
+    }
+    const wx = worldToCellCoord(worldX);
+    const wz = worldToCellCoord(worldZ);
+    if (!world.isWithinPlayableBounds(wx, wz)) {
+      this.brushCursorGroup.visible = false;
+      return;
+    }
+
+    const surfaceY = this.sampleSmoothSurfaceY(world, worldX, worldZ);
     this.brushCursorGroup.position.set(worldX, surfaceY + 0.06, worldZ);
 
     const worldRadius = Math.max(0.2, (radiusCells + 0.5) * BLOCK_WORLD_SIZE);
@@ -804,9 +860,11 @@ export class SceneManager {
     }
     this.instancedBatches.length = 0;
     this.rotorBatch = null;
+    this.beaconBatch = null;
     this.rotorStates = [];
     this.chimneyOrigins = [];
     this.lightEmitters = [];
+    const beaconMatrices: THREE.Matrix4[] = [];
 
     const byGeometryKey = new Map<string, PlacedEntity[]>();
     const colorScratch = new THREE.Color();
@@ -970,6 +1028,7 @@ export class SceneManager {
             priorityBoost: 0,
           });
         } else if (prefabId === 'lighthouse') {
+          beaconMatrices.push(new THREE.Matrix4().copy(dummy.matrix));
           colorScratch.set('#ffe28a');
           this.lightEmitters.push({
             x: worldX,
@@ -979,9 +1038,10 @@ export class SceneManager {
             r: colorScratch.r,
             g: colorScratch.g,
             b: colorScratch.b,
-            maxInt: 5.5 * (isMiniature ? 0.7 : 1),
-            cutoff: 13.0 * (isMiniature ? 0.6 : 1),
+            maxInt: 6.2 * (isMiniature ? 0.7 : 1),
+            cutoff: 13.5 * (isMiniature ? 0.6 : 1),
             priorityBoost: 8,
+            isHighBeacon: true,
           });
         }
       }
@@ -990,6 +1050,23 @@ export class SceneManager {
       instMesh.computeBoundingSphere();
       this.propGroup.add(instMesh);
       this.instancedBatches.push(instMesh);
+    }
+
+    if (beaconMatrices.length > 0) {
+      const beaconGeo = this.propCatalog.getGeometry('lighthouse_beacon');
+      if (beaconGeo) {
+        const bBatch = new THREE.InstancedMesh(beaconGeo, this.beaconMaterial, beaconMatrices.length);
+        bBatch.castShadow = false;
+        bBatch.receiveShadow = false;
+        bBatch.renderOrder = 4;
+        for (let i = 0; i < beaconMatrices.length; i++) {
+          bBatch.setMatrixAt(i, beaconMatrices[i]);
+        }
+        bBatch.instanceMatrix.needsUpdate = true;
+        this.propGroup.add(bBatch);
+        this.instancedBatches.push(bBatch);
+        this.beaconBatch = bBatch;
+      }
     }
 
     if (this.rotorStates.length > 0) {
@@ -1015,6 +1092,12 @@ export class SceneManager {
    */
   private refreshLightsForQualityAndView(forceRebake: boolean): void {
     const glow = this.currentLighting?.lanternGlowStrength ?? 0;
+
+    // Update top lighthouse lantern prism glow so the light visibly originates from the beacon room!
+    this.beaconMaterial.opacity = glow > 0.01 ? Math.min(0.96, 0.25 + glow * 0.75) : 0.0;
+    if (this.beaconBatch) {
+      this.beaconBatch.visible = glow > 0.01;
+    }
 
     // Daytime optimization (both modes!): 0 visible PointLights and 0 lightmap lookups when glow is off!
     if (glow <= 0.005 || this.lightEmitters.length === 0) {
@@ -1083,6 +1166,8 @@ export class SceneManager {
     }
 
     this.lanternFloatAccum.fill(0);
+    this.lanternSourceYAccum.fill(0);
+    this.lanternWeightAccum.fill(0);
     this.lanternHeightCache.fill(0);
 
     for (const chunk of world.getAllChunks()) {
@@ -1147,13 +1232,25 @@ export class SceneManager {
               ? Math.max(0.06, Math.min(1.0, Math.max(0.35, lightHeightDelta) / d3))
               : 0.05;
           const rangeFactor = Math.max(0, 1.0 - d3Sq * d3Sq * invCutoff4);
-          const atten = ((rangeFactor * rangeFactor) / Math.pow(Math.max(d3, 0.55), 1.5)) * cosIncidence * 1.35;
+          let atten = ((rangeFactor * rangeFactor) / Math.pow(Math.max(d3, 0.55), 1.5)) * cosIncidence * 1.35;
 
-          const accIdx = (row + tx) * 3;
+          if (em.isHighBeacon) {
+            // The lighthouse's solid stone gallery deck casts an umbrella shadow right under its own base!
+            const horizDist = Math.sqrt(horizSq);
+            const galleryShadow = Math.min(1, Math.max(0, (horizDist - 0.55) / 1.05));
+            atten *= galleryShadow;
+          }
+
+          const cellIdx = row + tx;
+          const accIdx = cellIdx * 3;
           const strength = em.maxInt * atten;
-          this.lanternFloatAccum[accIdx] += em.r * strength;
-          this.lanternFloatAccum[accIdx + 1] += em.g * strength;
-          this.lanternFloatAccum[accIdx + 2] += em.b * strength;
+          if (strength > 0.0001) {
+            this.lanternFloatAccum[accIdx] += em.r * strength;
+            this.lanternFloatAccum[accIdx + 1] += em.g * strength;
+            this.lanternFloatAccum[accIdx + 2] += em.b * strength;
+            this.lanternSourceYAccum[cellIdx] += em.y * strength;
+            this.lanternWeightAccum[cellIdx] += strength;
+          }
         }
       }
     }
@@ -1163,11 +1260,16 @@ export class SceneManager {
     for (let i = 0; i < count; i++) {
       const fIdx = i * 3;
       const tIdx = i * 4;
-      const groundNorm = Math.min(1, stepsToWorldY(this.lanternHeightCache[i]) / 12.0);
+      const wSum = this.lanternWeightAccum[i];
+      const sourceY =
+        wSum > 0.0001
+          ? this.lanternSourceYAccum[i] / wSum
+          : stepsToWorldY(this.lanternHeightCache[i]) + 0.55;
+      const sourceNorm = Math.min(1, Math.max(0, sourceY / 16.0));
       this.lanternTexData[tIdx] = Math.min(255, Math.round(this.lanternFloatAccum[fIdx] * scaleToByte));
       this.lanternTexData[tIdx + 1] = Math.min(255, Math.round(this.lanternFloatAccum[fIdx + 1] * scaleToByte));
       this.lanternTexData[tIdx + 2] = Math.min(255, Math.round(this.lanternFloatAccum[fIdx + 2] * scaleToByte));
-      this.lanternTexData[tIdx + 3] = Math.round(groundNorm * 255);
+      this.lanternTexData[tIdx + 3] = Math.round(sourceNorm * 255);
     }
     this.lanternTexture.needsUpdate = true;
   }
@@ -1191,12 +1293,12 @@ export class SceneManager {
     return surfY;
   }
 
-  public pickWorldCell(
+  public pickWorldPoint(
     ndcX: number,
     ndcY: number,
     world: ChunkedWorld,
     includeModularTops = false
-  ): { wx: number; wz: number } | null {
+  ): { worldX: number; worldY: number; worldZ: number; wx: number; wz: number } | null {
     const rayOrigin = this.camera.position;
     const farPoint = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera);
     const dir = farPoint.sub(rayOrigin).normalize();
@@ -1225,29 +1327,60 @@ export class SceneManager {
 
       const surfY = this.samplePickSurfaceY(world, wx, wz, includeModularTops);
       if (surfY > -100 && py <= surfY) {
-        const tMid = Math.max(0, t - stepSize * 0.5);
-        const mx = worldToCellCoord(rayOrigin.x + dir.x * tMid);
-        const mz = worldToCellCoord(rayOrigin.z + dir.z * tMid);
-        if (world.isWithinPlayableBounds(mx, mz)) {
-          const mSurfY = this.samplePickSurfaceY(world, mx, mz, includeModularTops);
-          if (mSurfY > -100 && rayOrigin.y + dir.y * tMid <= mSurfY) {
-            return { wx: mx, wz: mz };
+        // Bisect along [t - stepSize, t] against continuous smooth surface height so cursor glides smoothly!
+        let lo = Math.max(0, t - stepSize);
+        let hi = t;
+        for (let iter = 0; iter < 5; iter++) {
+          const mid = (lo + hi) * 0.5;
+          const mx = rayOrigin.x + dir.x * mid;
+          const my = rayOrigin.y + dir.y * mid;
+          const mz = rayOrigin.z + dir.z * mid;
+          const mwx = worldToCellCoord(mx);
+          const mwz = worldToCellCoord(mz);
+          const mSurf = includeModularTops
+            ? this.samplePickSurfaceY(world, mwx, mwz, true)
+            : this.sampleSmoothSurfaceY(world, mx, mz);
+          if (my <= mSurf) {
+            hi = mid;
+          } else {
+            lo = mid;
           }
         }
-        return { wx, wz };
+        const hitT = (lo + hi) * 0.5;
+        const hx = rayOrigin.x + dir.x * hitT;
+        const hy = rayOrigin.y + dir.y * hitT;
+        const hz = rayOrigin.z + dir.z * hitT;
+        const hwx = worldToCellCoord(hx);
+        const hwz = worldToCellCoord(hz);
+        if (world.isWithinPlayableBounds(hwx, hwz)) {
+          return { worldX: hx, worldY: hy, worldZ: hz, wx: hwx, wz: hwz };
+        }
+        return { worldX: px, worldY: py, worldZ: pz, wx, wz };
       }
     }
 
     if (dir.y < 0 && rayOrigin.y > seaY) {
       const tSea = (seaY - rayOrigin.y) / dir.y;
-      const wx = worldToCellCoord(rayOrigin.x + dir.x * tSea);
-      const wz = worldToCellCoord(rayOrigin.z + dir.z * tSea);
+      const hx = rayOrigin.x + dir.x * tSea;
+      const hz = rayOrigin.z + dir.z * tSea;
+      const wx = worldToCellCoord(hx);
+      const wz = worldToCellCoord(hz);
       if (world.isWithinPlayableBounds(wx, wz)) {
-        return { wx, wz };
+        return { worldX: hx, worldY: seaY, worldZ: hz, wx, wz };
       }
     }
 
     return null;
+  }
+
+  public pickWorldCell(
+    ndcX: number,
+    ndcY: number,
+    world: ChunkedWorld,
+    includeModularTops = false
+  ): { wx: number; wz: number } | null {
+    const hit = this.pickWorldPoint(ndcX, ndcY, world, includeModularTops);
+    return hit ? { wx: hit.wx, wz: hit.wz } : null;
   }
 
   public handleResize(): void {
@@ -1372,6 +1505,7 @@ export class SceneManager {
     this.swayPropMaterial.dispose();
     this.floatPropMaterial.dispose();
     this.boatPropMaterial.dispose();
+    this.beaconMaterial.dispose();
     this.ghostMaterial.dispose();
     this.waterSystem.dispose();
     this.composer.dispose();

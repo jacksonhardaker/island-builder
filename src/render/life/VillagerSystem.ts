@@ -41,6 +41,7 @@ interface VillagerAgent {
   path: Array<{ wx: number; wz: number }>;
   pathIndex: number;
   walkPhase: number;
+  limbSwingBlend: number;
   scaleVisibility: number; // 0 (indoors) .. 1 (outdoors)
 }
 
@@ -71,9 +72,6 @@ function computeStandingWorldY(world: ChunkedWorld, wx: number, wz: number): num
   return stepsToWorldY(Math.max(SEA_LEVEL_STEPS, h));
 }
 
-/**
- * Bounded path-biased A* search (prefers CobblePath, WoodDeck, bridges & piers 3x!).
- */
 function findCozyWalkPath(
   world: ChunkedWorld,
   startWx: number,
@@ -119,7 +117,6 @@ function findCozyWalkPath(
   ];
 
   while (open.length > 0 && expanded < maxExpanded) {
-    // Pop lowest f
     let bestIdx = 0;
     for (let i = 1; i < open.length; i++) {
       if (open[i].f < open[bestIdx].f) bestIdx = i;
@@ -185,8 +182,13 @@ function findCozyWalkPath(
 export class VillagerSystem {
   public readonly group = new THREE.Group();
 
-  private readonly bodyBatch: THREE.InstancedMesh;
+  private readonly torsoBatch: THREE.InstancedMesh;
   private readonly headBatch: THREE.InstancedMesh;
+  private readonly leftLegBatch: THREE.InstancedMesh;
+  private readonly rightLegBatch: THREE.InstancedMesh;
+  private readonly leftArmBatch: THREE.InstancedMesh;
+  private readonly rightArmBatch: THREE.InstancedMesh;
+
   private readonly agents: VillagerAgent[] = [];
   private census: IslandLivingCensus = {
     dwellings: [],
@@ -194,32 +196,51 @@ export class VillagerSystem {
     pointsOfInterest: [],
   };
 
-  private readonly dummy = new THREE.Object3D();
+  private readonly rootMat = new THREE.Matrix4();
+  private readonly partLocalMat = new THREE.Matrix4();
+  private readonly outMat = new THREE.Matrix4();
+  private readonly posVec = new THREE.Vector3();
+  private readonly scaleVec = new THREE.Vector3();
+  private readonly euler = new THREE.Euler();
+  private readonly quat = new THREE.Quaternion();
   private readonly colorScratch = new THREE.Color();
   private agentCounter = 1;
 
   constructor(catalog: VoxelPrefabCatalog, sharedMaterial: THREE.Material) {
-    const bodyGeo = catalog.getGeometry('villager_body')!;
-    const headGeo = catalog.getGeometry('villager_head')!;
+    const makePartBatch = (geoKey: string): THREE.InstancedMesh => {
+      const geo = catalog.getGeometry(geoKey)!;
+      const batch = new THREE.InstancedMesh(geo, sharedMaterial, MAX_ISLAND_VILLAGERS);
+      batch.castShadow = true;
+      batch.receiveShadow = true;
+      batch.frustumCulled = false;
+      return batch;
+    };
 
-    this.bodyBatch = new THREE.InstancedMesh(bodyGeo, sharedMaterial, MAX_ISLAND_VILLAGERS);
-    this.bodyBatch.castShadow = true;
-    this.bodyBatch.receiveShadow = true;
-    this.bodyBatch.frustumCulled = false;
+    this.torsoBatch = makePartBatch('villager_torso');
+    this.headBatch = makePartBatch('villager_head');
+    this.leftLegBatch = makePartBatch('villager_leg');
+    this.rightLegBatch = makePartBatch('villager_leg');
+    this.leftArmBatch = makePartBatch('villager_arm');
+    this.rightArmBatch = makePartBatch('villager_arm');
 
-    this.headBatch = new THREE.InstancedMesh(headGeo, sharedMaterial, MAX_ISLAND_VILLAGERS);
-    this.headBatch.castShadow = true;
-    this.headBatch.receiveShadow = true;
-    this.headBatch.frustumCulled = false;
-
-    // Initialize instanceColor buffer on bodyBatch
     this.colorScratch.set('#ffffff');
     for (let i = 0; i < MAX_ISLAND_VILLAGERS; i++) {
-      this.bodyBatch.setColorAt(i, this.colorScratch);
+      this.torsoBatch.setColorAt(i, this.colorScratch);
+      this.leftArmBatch.setColorAt(i, this.colorScratch);
+      this.rightArmBatch.setColorAt(i, this.colorScratch);
     }
-    if (this.bodyBatch.instanceColor) this.bodyBatch.instanceColor.needsUpdate = true;
+    if (this.torsoBatch.instanceColor) this.torsoBatch.instanceColor.needsUpdate = true;
+    if (this.leftArmBatch.instanceColor) this.leftArmBatch.instanceColor.needsUpdate = true;
+    if (this.rightArmBatch.instanceColor) this.rightArmBatch.instanceColor.needsUpdate = true;
 
-    this.group.add(this.bodyBatch, this.headBatch);
+    this.group.add(
+      this.torsoBatch,
+      this.headBatch,
+      this.leftLegBatch,
+      this.rightLegBatch,
+      this.leftArmBatch,
+      this.rightArmBatch
+    );
   }
 
   public getVillagerCount(): number {
@@ -240,7 +261,6 @@ export class VillagerSystem {
 
     this.census = analyzeIslandDwellingsAndPois(world);
 
-    // Reconcile per-dwelling villager counts smoothly without resetting existing villagers!
     const desiredByDwelling = new Map<string, { dwelling: HabitableDwelling; count: number }>();
     let budgetLeft = MAX_ISLAND_VILLAGERS;
     for (const d of this.census.dwellings) {
@@ -250,7 +270,6 @@ export class VillagerSystem {
       budgetLeft -= count;
     }
 
-    // Keep valid existing villagers up to each dwelling's capacity
     const keptCounts = new Map<string, number>();
     const nextAgents: VillagerAgent[] = [];
 
@@ -273,7 +292,6 @@ export class VillagerSystem {
       }
     }
 
-    // Spawn new villagers for newly completed / expanded dwellings
     for (const [dId, { dwelling, count }] of desiredByDwelling.entries()) {
       const existing = keptCounts.get(dId) ?? 0;
       for (let k = existing; k < count; k++) {
@@ -304,6 +322,7 @@ export class VillagerSystem {
           path: [],
           pathIndex: 0,
           walkPhase: idx * 1.3,
+          limbSwingBlend: 0,
           scaleVisibility: 1.0,
         });
       }
@@ -312,29 +331,44 @@ export class VillagerSystem {
     this.agents.length = 0;
     this.agents.push(...nextAgents);
 
-    // Sync tunic colors
     for (let i = 0; i < this.agents.length; i++) {
       this.colorScratch.set(this.agents[i].tunicColorHex);
-      this.bodyBatch.setColorAt(i, this.colorScratch);
+      this.torsoBatch.setColorAt(i, this.colorScratch);
+      this.leftArmBatch.setColorAt(i, this.colorScratch);
+      this.rightArmBatch.setColorAt(i, this.colorScratch);
     }
-    if (this.bodyBatch.instanceColor) this.bodyBatch.instanceColor.needsUpdate = true;
+    if (this.torsoBatch.instanceColor) this.torsoBatch.instanceColor.needsUpdate = true;
+    if (this.leftArmBatch.instanceColor) this.leftArmBatch.instanceColor.needsUpdate = true;
+    if (this.rightArmBatch.instanceColor) this.rightArmBatch.instanceColor.needsUpdate = true;
+
     this.hideUnusedInstances(this.agents.length);
   }
 
   private hideUnusedInstances(activeCount: number): void {
-    this.dummy.position.set(0, -25, 0);
-    this.dummy.scale.setScalar(0.0001);
-    this.dummy.updateMatrix();
+    this.posVec.set(0, -25, 0);
+    this.quat.identity();
+    this.scaleVec.setScalar(0.0001);
+    this.outMat.compose(this.posVec, this.quat, this.scaleVec);
+
+    const batches = [
+      this.torsoBatch,
+      this.headBatch,
+      this.leftLegBatch,
+      this.rightLegBatch,
+      this.leftArmBatch,
+      this.rightArmBatch,
+    ];
     for (let i = activeCount; i < MAX_ISLAND_VILLAGERS; i++) {
-      this.bodyBatch.setMatrixAt(i, this.dummy.matrix);
-      this.headBatch.setMatrixAt(i, this.dummy.matrix);
+      for (const b of batches) {
+        b.setMatrixAt(i, this.outMat);
+      }
     }
-    this.bodyBatch.instanceMatrix.needsUpdate = true;
-    this.headBatch.instanceMatrix.needsUpdate = true;
+    for (const b of batches) {
+      b.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private chooseNextDestination(ag: VillagerAgent, world: ChunkedWorld, isEvening: boolean): void {
-    // Every 3–4 outings, stroll back home for a cozy rest indoors
     if (ag.tripsSinceHome >= 3) {
       ag.tripsSinceHome = 0;
       const homePath = findCozyWalkPath(world, ag.wx, ag.wz, ag.homeWx, ag.homeWz);
@@ -354,7 +388,6 @@ export class VillagerSystem {
     const pois = this.census.pointsOfInterest;
 
     if (pois.length > 0 && Math.random() < 0.76) {
-      // Weight social lanterns/gazebos higher in the evening!
       let chosen = pois[Math.floor(Math.random() * pois.length)];
       if (isEvening) {
         const socialPois = pois.filter((p) => p.kind === 'social');
@@ -373,7 +406,6 @@ export class VillagerSystem {
       }
     }
 
-    // Fallback: pleasant nearby island stroll within 14 cells
     for (let attempt = 0; attempt < 10; attempt++) {
       const rx = ag.wx + Math.round((Math.random() - 0.5) * 24);
       const rz = ag.wz + Math.round((Math.random() - 0.5) * 24);
@@ -393,23 +425,44 @@ export class VillagerSystem {
     ag.timerSec = 3.0 + Math.random() * 3.0;
   }
 
+  private setChildMatrix(
+    batch: THREE.InstancedMesh,
+    index: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    rx: number,
+    ry: number,
+    rz: number
+  ): void {
+    this.posVec.set(lx, ly, lz);
+    this.euler.set(rx, ry, rz, 'YXZ');
+    this.quat.setFromEuler(this.euler);
+    this.scaleVec.set(1, 1, 1);
+    this.partLocalMat.compose(this.posVec, this.quat, this.scaleVec);
+    this.outMat.multiplyMatrices(this.rootMat, this.partLocalMat);
+    batch.setMatrixAt(index, this.outMat);
+  }
+
   public update(dt: number, elapsedSeconds: number, world: ChunkedWorld | null, timeOfDay: number): void {
     if (!world || this.agents.length === 0) return;
 
     const isEvening = timeOfDay >= 0.62 || timeOfDay <= 0.12;
+    const baseFigureScale = 1.32;
 
     for (let i = 0; i < this.agents.length; i++) {
       const ag = this.agents[i];
-      let walkBobY = 0;
-      let walkRollZ = 0;
-      let headTurnOffset = 0;
+      let headYaw = 0;
+      let headPitch = 0;
+      let chattingWithNeighbor = false;
 
       if (ag.activity === 'resting_indoors') {
         ag.scaleVisibility = Math.max(0.001, ag.scaleVisibility - dt * 2.8);
+        ag.limbSwingBlend = Math.max(0, ag.limbSwingBlend - dt * 6);
         ag.timerSec -= dt;
         if (ag.timerSec <= 0) {
           ag.activity = 'interacting';
-          ag.timerSec = 1.2;
+          ag.timerSec = 1.0;
         }
       } else {
         ag.scaleVisibility = Math.min(1.0, ag.scaleVisibility + dt * 2.8);
@@ -448,15 +501,13 @@ export class VillagerSystem {
               ag.targetYaw = Math.atan2(dx, dz);
             }
 
-            ag.walkPhase += dt * 10.5;
-            walkBobY = Math.abs(Math.sin(ag.walkPhase)) * 0.032;
-            walkRollZ = Math.sin(ag.walkPhase) * 0.085;
+            ag.walkPhase += dt * 9.6;
+            ag.limbSwingBlend = Math.min(1, ag.limbSwingBlend + dt * 8);
           }
         } else {
-          // Interacting at pier, pond, flora, or social spot!
+          ag.limbSwingBlend = Math.max(0, ag.limbSwingBlend - dt * 6);
           ag.timerSec -= dt;
 
-          // If another villager is within 0.85u, turn toward each other for a friendly chat!
           for (let j = 0; j < this.agents.length; j++) {
             if (i === j) continue;
             const other = this.agents[j];
@@ -466,12 +517,16 @@ export class VillagerSystem {
             const od = Math.hypot(odx, odz);
             if (od > 0.12 && od < 0.85) {
               ag.targetYaw = Math.atan2(odx, odz);
-              walkBobY = Math.max(0, Math.sin(elapsedSeconds * 5.2 + i * 2.1)) * 0.018;
+              chattingWithNeighbor = true;
               break;
             }
           }
 
-          headTurnOffset = Math.sin(elapsedSeconds * 1.6 + i * 1.9) * 0.22;
+          headYaw = Math.sin(elapsedSeconds * 1.5 + i * 1.9) * 0.28;
+          headPitch =
+            ag.activityKind === 'pier' || ag.activityKind === 'pond' || ag.activityKind === 'flora'
+              ? 0.14 + Math.sin(elapsedSeconds * 1.8 + i) * 0.05
+              : Math.sin(elapsedSeconds * 2.2 + i) * 0.06;
 
           if (ag.timerSec <= 0) {
             this.chooseNextDestination(ag, world, isEvening);
@@ -479,30 +534,92 @@ export class VillagerSystem {
         }
       }
 
-      // Smoothly interpolate yaw
+      // Smoothly turn yaw
       let yawDiff = ag.targetYaw - ag.yaw;
       while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
       while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
       ag.yaw += yawDiff * Math.min(1, dt * 8.0);
 
-      const s = ag.scaleVisibility * 1.38;
-      this.dummy.position.set(ag.worldX, ag.worldY + walkBobY, ag.worldZ);
-      this.dummy.rotation.set(0, ag.yaw, walkRollZ);
-      this.dummy.scale.setScalar(s);
-      this.dummy.updateMatrix();
-      this.bodyBatch.setMatrixAt(i, this.dummy.matrix);
+      const strideSin = Math.sin(ag.walkPhase);
+      const strideCos = Math.cos(ag.walkPhase);
+      const blend = ag.limbSwingBlend;
 
-      this.dummy.rotation.set(0, ag.yaw + headTurnOffset, walkRollZ * 0.5);
-      this.dummy.updateMatrix();
-      this.headBatch.setMatrixAt(i, this.dummy.matrix);
+      // Natural double-step hip bounce during stride
+      const hipBounceY = Math.abs(strideCos) * 0.014 * blend;
+      const figScale = ag.scaleVisibility * baseFigureScale;
+
+      // Root character transform at ground contact point
+      this.posVec.set(ag.worldX, ag.worldY + hipBounceY * figScale, ag.worldZ);
+      this.euler.set(0, ag.yaw, 0, 'YXZ');
+      this.quat.setFromEuler(this.euler);
+      this.scaleVec.setScalar(figScale);
+      this.rootMat.compose(this.posVec, this.quat, this.scaleVec);
+
+      // Hip elevation in local character space = 0.112 (matching leg length!)
+      const hipY = 0.112;
+      const torsoLeanX = 0.055 * blend;
+      const torsoTwistY = -strideSin * 0.09 * blend;
+      const breathBob = Math.sin(elapsedSeconds * 2.6 + i) * 0.003 * (1 - blend);
+
+      // 1. Torso
+      this.setChildMatrix(
+        this.torsoBatch,
+        i,
+        0,
+        hipY + breathBob,
+        0,
+        torsoLeanX,
+        torsoTwistY,
+        0
+      );
+
+      // 2. Head (pivots cleanly at top of torso y = hipY + 0.114)
+      this.setChildMatrix(
+        this.headBatch,
+        i,
+        0,
+        hipY + 0.114 + breathBob,
+        0,
+        headPitch,
+        headYaw,
+        0
+      );
+
+      // 3 & 4. Articulated Left & Right Legs (swinging oppositely from hip joints)
+      const legSwing = strideSin * 0.64 * blend;
+      this.setChildMatrix(this.leftLegBatch, i, -0.019, hipY, 0, legSwing, 0, 0);
+      this.setChildMatrix(this.rightLegBatch, i, 0.019, hipY, 0, -legSwing, 0, 0);
+
+      // 5 & 6. Articulated Left & Right Arms (counter-swinging during walk + friendly wave when chatting!)
+      const shoulderY = hipY + 0.106 + breathBob;
+      const leftArmPitch = -legSwing * 0.82;
+      let rightArmPitch = legSwing * 0.82;
+      let rightArmRoll = -0.08;
+
+      if (chattingWithNeighbor && blend < 0.2) {
+        // Friendly articulated wave / conversational gesture!
+        rightArmPitch = -2.15 + Math.sin(elapsedSeconds * 6.8 + i) * 0.28;
+        rightArmRoll = -0.35 + Math.cos(elapsedSeconds * 6.8 + i) * 0.18;
+      }
+
+      this.setChildMatrix(this.leftArmBatch, i, -0.048, shoulderY, 0, leftArmPitch, 0, 0.08);
+      this.setChildMatrix(this.rightArmBatch, i, 0.048, shoulderY, 0, rightArmPitch, 0, rightArmRoll);
     }
 
-    this.bodyBatch.instanceMatrix.needsUpdate = true;
+    this.torsoBatch.instanceMatrix.needsUpdate = true;
     this.headBatch.instanceMatrix.needsUpdate = true;
+    this.leftLegBatch.instanceMatrix.needsUpdate = true;
+    this.rightLegBatch.instanceMatrix.needsUpdate = true;
+    this.leftArmBatch.instanceMatrix.needsUpdate = true;
+    this.rightArmBatch.instanceMatrix.needsUpdate = true;
   }
 
   public dispose(): void {
-    this.bodyBatch.dispose();
+    this.torsoBatch.dispose();
     this.headBatch.dispose();
+    this.leftLegBatch.dispose();
+    this.rightLegBatch.dispose();
+    this.leftArmBatch.dispose();
+    this.rightArmBatch.dispose();
   }
 }

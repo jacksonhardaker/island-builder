@@ -104,7 +104,6 @@ export class HudController {
   private redoBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
   private archipelagoBtn!: HTMLButtonElement;
-  private brandTitleEl!: HTMLElement;
   private sandboxBtn!: HTMLButtonElement;
   private milestoneBtn!: HTMLButtonElement;
   private milestonePopover!: HTMLElement;
@@ -134,10 +133,19 @@ export class HudController {
     this.root.innerHTML = `
       <header class="hud-topbar">
         <div class="left-cluster">
-          <button class="brand-pill" id="btn-islands" title="Manage Islands &amp; Settings">
-            <span class="brand-dot"></span>
-            <span class="brand-title" id="brand-island-title">Pocket Atoll</span>
-            <span class="slot-caret">▾</span>
+          <button class="favicon-menu-btn" id="btn-islands" title="Archipelago &amp; Settings" aria-label="Archipelago and Settings">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges" class="favicon-menu-img" aria-hidden="true">
+              <rect width="16" height="16" rx="3" fill="#2e88a8"/>
+              <rect x="2" y="11" width="12" height="3" fill="#48c4c0"/>
+              <rect x="3" y="10" width="10" height="2" fill="#f3d58d"/>
+              <rect x="4" y="8" width="8" height="2" fill="#7ac74f"/>
+              <rect x="6" y="7" width="4" height="1" fill="#5da63b"/>
+              <rect x="7" y="4" width="2" height="3" fill="#9c6639"/>
+              <rect x="5" y="3" width="6" height="1" fill="#63b845"/>
+              <rect x="6" y="2" width="4" height="1" fill="#82d65c"/>
+              <rect x="4" y="4" width="2" height="1" fill="#4f9e36"/>
+              <rect x="10" y="4" width="2" height="1" fill="#4f9e36"/>
+            </svg>
           </button>
 
           <button class="arch-nav-pill hidden" id="btn-archipelago-nav" title="Return to Archipelago Overview">
@@ -312,7 +320,6 @@ export class HudController {
     this.redoBtn = this.root.querySelector('#btn-redo')!;
     this.muteBtn = this.root.querySelector('#btn-audio')!;
     this.archipelagoBtn = this.root.querySelector('#btn-archipelago-nav')!;
-    this.brandTitleEl = this.root.querySelector('#brand-island-title')!;
     this.sandboxBtn = this.root.querySelector('#btn-sandbox')!;
     this.milestoneBtn = this.root.querySelector('#btn-milestone')!;
     this.milestonePopover = this.root.querySelector('#milestone-popover')!;
@@ -373,6 +380,7 @@ export class HudController {
     });
 
     this.milestoneBtn.addEventListener('click', () => {
+      if (this.milestoneBtn.disabled) return;
       this.milestonePopoverOpen = !this.milestonePopoverOpen;
       this.milestonePopover.classList.toggle('hidden', !this.milestonePopoverOpen);
     });
@@ -470,13 +478,10 @@ export class HudController {
     });
   }
 
-  public setViewMode(mode: AppViewMode, activeIslandName?: string): void {
+  public setViewMode(mode: AppViewMode, _activeIslandName?: string): void {
     this.viewMode = mode;
     if (mode === 'island') {
-      this.brandTitleEl.textContent = activeIslandName || 'Pocket Atoll';
       this.selectViewportControl('orbit');
-    } else {
-      this.brandTitleEl.textContent = 'Pocket Atoll';
     }
     this.applyViewModeVisibility();
   }
@@ -581,11 +586,8 @@ export class HudController {
     });
   }
 
-  public setActiveSlotVisual(slotId: string, timeOfDay: number, islandName?: string): void {
+  public setActiveSlotVisual(slotId: string, timeOfDay: number, _islandName?: string): void {
     this.activeSlotId = slotId;
-    if (islandName && this.viewMode === 'island') {
-      this.brandTitleEl.textContent = islandName;
-    }
     this.timeSlider.value = String(timeOfDay);
     this.updateActiveTimeChip(timeOfDay);
   }
@@ -777,26 +779,23 @@ export class HudController {
   public syncProgression(status: ProgressionStatus, newlyUnlocked: MilestoneTier[]): void {
     this.sandboxBtn.classList.toggle('active', status.sandboxMode);
 
+    // Keep the actual milestone progress bar intact; simply disable it while Sandbox is toggled on
+    this.milestoneBtn.disabled = status.sandboxMode;
+    this.milestoneBtn.classList.toggle('disabled', status.sandboxMode);
+    if (status.sandboxMode && this.milestonePopoverOpen) {
+      this.milestonePopoverOpen = false;
+      this.milestonePopover.classList.add('hidden');
+    }
+
     const iconEl = this.root.querySelector('#milestone-icon')!;
     const titleEl = this.root.querySelector('#milestone-title')!;
     const barEl = this.root.querySelector('#milestone-bar') as HTMLElement;
 
-    const topBadgeIcon: GameIconName = status.sandboxMode ? 'sparkles' : status.currentMilestone.badgeIcon;
-    iconEl.innerHTML = renderGameIcon(topBadgeIcon, 'gi-icon gi-sm');
-    titleEl.textContent = status.sandboxMode ? 'Creative Sandbox' : status.currentMilestone.title;
-    barEl.style.width = `${Math.round((status.sandboxMode ? 1 : status.overallNextFraction) * 100)}%`;
+    iconEl.innerHTML = renderGameIcon(status.currentMilestone.badgeIcon, 'gi-icon gi-sm');
+    titleEl.textContent = status.currentMilestone.title;
+    barEl.style.width = `${Math.round(status.overallNextFraction * 100)}%`;
 
-    if (status.sandboxMode) {
-      this.milestonePopover.innerHTML = `
-        <div class="pop-title">${renderGameIcon('sparkles', 'gi-icon gi-sm')} <span>Creative Sandbox Active</span></div>
-        <p class="pop-desc">All tools, flora, timber blocks, landmarks, and the full 256×256 sanctuary sea are unlocked across your archipelago.</p>
-        <div class="pop-stats">
-          <span>${renderGameIcon('island', 'gi-icon gi-xs')} Land: ${status.metrics.landAreaUnits}</span>
-          <span>${renderGameIcon('pine-tree', 'gi-icon gi-xs')} Flora: ${status.metrics.natureCount}</span>
-          <span>${renderGameIcon('house', 'gi-icon gi-xs')} Built: ${status.metrics.buildingCount}</span>
-        </div>
-      `;
-    } else if (status.nextMilestone) {
+    if (status.nextMilestone) {
       this.milestonePopover.innerHTML = `
         <div class="pop-title">Next: ${renderGameIcon(status.nextMilestone.badgeIcon, 'gi-icon gi-sm')} <span>${status.nextMilestone.title}</span></div>
         <ul class="pop-checklist">

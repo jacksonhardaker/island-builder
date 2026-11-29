@@ -242,26 +242,26 @@ export class GestureController {
           const activeMeta =
             this.mode === 'place_prefab' && this.activePrefabId ? getPrefabMetadata(this.activePrefabId) : undefined;
           const includeModularTops = Boolean(activeMeta?.isModularTimber) || (this.mode === 'brush' && this.activeTool === 'erase_prop');
-          const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world, includeModularTops);
-          this.lastHoveredCell = picked;
+          const hit = this.sceneManager.pickWorldPoint(ndc.x, ndc.y, this.world, includeModularTops);
+          this.lastHoveredCell = hit ? { wx: hit.wx, wz: hit.wz } : null;
 
           if (this.mode === 'place_prefab' && this.activePrefabId) {
             this.sceneManager.setPlacementPreview(
               this.activePrefabId,
-              picked ? picked.wx : null,
-              picked ? picked.wz : null,
+              hit ? hit.wx : null,
+              hit ? hit.wz : null,
               this.placementRotation,
               this.world
             );
-          } else if (this.mode === 'brush' && this.activeTool !== 'camera') {
-            this.sceneManager.setBrushCursor(
-              picked ? picked.wx : null,
-              picked ? picked.wz : null,
+          } else if (this.mode === 'brush') {
+            this.sceneManager.setBrushCursorWorld(
+              hit ? hit.worldX : null,
+              hit ? hit.worldZ : null,
               this.world,
               this.brushRadius
             );
           } else {
-            this.sceneManager.setBrushCursor(null, null, this.world, this.brushRadius);
+            this.sceneManager.setBrushCursorWorld(null, null, this.world, this.brushRadius);
           }
         }
         return;
@@ -453,20 +453,21 @@ export class GestureController {
   private applyBrushAtPoint(clientX: number, clientY: number, forceStamp = false): void {
     if (!this.activeBrushSession) return;
     const ndc = this.toNdc(clientX, clientY);
-    const picked = this.sceneManager.pickWorldCell(
+    const hit = this.sceneManager.pickWorldPoint(
       ndc.x,
       ndc.y,
       this.world,
       this.activeTool === 'erase_prop'
     );
-    if (!picked) return;
+    if (!hit) return;
 
-    const changed = this.activeBrushSession.applyAt(picked.wx, picked.wz, forceStamp);
-    this.sceneManager.setBrushCursor(picked.wx, picked.wz, this.world, this.brushRadius);
+    // Apply grid edit at the cell calculated from the smooth circle's continuous world center
+    const changed = this.activeBrushSession.applyAt(hit.wx, hit.wz, forceStamp);
+    this.sceneManager.setBrushCursorWorld(hit.worldX, hit.worldZ, this.world, this.brushRadius);
 
     if (changed) {
       this.sceneManager.syncWorld(this.world);
-      const h = this.world.getHeight(picked.wx, picked.wz);
+      const h = this.world.getHeight(hit.wx, hit.wz);
       const soundKind =
         this.activeTool === 'pond' ? 'water' : this.activeTool === 'smooth' ? 'smooth' : 'land';
       this.audio.playSculptNote(h, soundKind);

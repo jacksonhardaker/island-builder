@@ -302,15 +302,28 @@ export class VoxelPrefabCatalog {
     this.geometries.set(
       'lighthouse',
       buildCompositeBoxGeometry([
-        { x: 0, y: -0.35, z: 0, w: 1.04, h: 0.5, d: 1.04, tileTop: AtlasTile.CliffTop, tileSide: AtlasTile.CliffSide },
+        { x: 0, y: -0.35, z: 0, w: 0.78, h: 0.5, d: 0.78, tileTop: AtlasTile.CliffSide, tileSide: AtlasTile.CliffSide, shade: 0.78 },
         { x: 0, y: 0.15, z: 0, w: 0.76, h: 0.55, d: 0.76, tileTop: AtlasTile.LighthouseStripe },
         { x: 0, y: 0.7, z: 0, w: 0.64, h: 0.55, d: 0.64, tileTop: AtlasTile.LighthouseStripe, shade: 1.02 },
         { x: 0, y: 1.25, z: 0, w: 0.54, h: 0.48, d: 0.54, tileTop: AtlasTile.LighthouseStripe, shade: 1.04 },
-        // Balcony gallery + glowing glass lantern room + red cupola
-        { x: 0, y: 1.73, z: 0, w: 0.68, h: 0.09, d: 0.68, tileTop: AtlasTile.CliffTop },
-        { x: 0, y: 1.82, z: 0, w: 0.44, h: 0.3, d: 0.44, tileTop: AtlasTile.SailCanvas, shade: 1.12 },
-        { x: 0, y: 2.12, z: 0, w: 0.54, h: 0.12, d: 0.54, tileTop: AtlasTile.RoofTerracotta },
+        // Balcony gallery + lantern posts + red cupola (beacon core rendered via lighthouse_beacon!)
+        { x: 0, y: 1.73, z: 0, w: 0.7, h: 0.09, d: 0.7, tileTop: AtlasTile.CliffTop, shade: 1.04 },
+        { x: -0.2, y: 1.82, z: -0.2, w: 0.05, h: 0.3, d: 0.05, tileTop: AtlasTile.TimberBeam },
+        { x: 0.2, y: 1.82, z: -0.2, w: 0.05, h: 0.3, d: 0.05, tileTop: AtlasTile.TimberBeam },
+        { x: -0.2, y: 1.82, z: 0.2, w: 0.05, h: 0.3, d: 0.05, tileTop: AtlasTile.TimberBeam },
+        { x: 0.2, y: 1.82, z: 0.2, w: 0.05, h: 0.3, d: 0.05, tileTop: AtlasTile.TimberBeam },
+        { x: 0, y: 1.83, z: 0, w: 0.38, h: 0.28, d: 0.38, tileTop: AtlasTile.SailCanvas, shade: 1.1 },
+        { x: 0, y: 2.12, z: 0, w: 0.56, h: 0.12, d: 0.56, tileTop: AtlasTile.RoofTerracotta },
         { x: 0, y: 2.24, z: 0, w: 0.28, h: 0.12, d: 0.28, tileTop: AtlasTile.RoofTerracotta, shade: 1.06 },
+      ])
+    );
+
+    // Glowing top lantern room prism for lighthouses (shines warmly from the top at Sunset/Dusk!)
+    this.geometries.set(
+      'lighthouse_beacon',
+      buildCompositeBoxGeometry([
+        { x: 0, y: 1.83, z: 0, w: 0.43, h: 0.28, d: 0.43, tileTop: AtlasTile.SailCanvas, shade: 1.0 },
+        { x: 0, y: 1.92, z: 0, w: 0.26, h: 0.14, d: 0.26, tileTop: AtlasTile.SailCanvas, shade: 1.0 },
       ])
     );
 
@@ -608,28 +621,49 @@ export class VoxelPrefabCatalog {
       ])
     );
 
-    // Miniature Autonomous Villager — split into tintable tunic body + natural rosy head/hat (2 draw calls total!)
+    // Slender 6-part Articulated Villager (Torso, Head, Left/Right Hip-Pivoted Legs, Left/Right Shoulder-Pivoted Arms)
     this.geometries.set(
-      'villager_body',
+      'villager_torso',
       buildCompositeBoxGeometry([
-        // Little boots
-        { x: -0.032, y: 0.0, z: 0, w: 0.045, h: 0.045, d: 0.065, tileTop: AtlasTile.VillagerCloth, shade: 0.55 },
-        { x: 0.032, y: 0.0, z: 0, w: 0.045, h: 0.045, d: 0.065, tileTop: AtlasTile.VillagerCloth, shade: 0.55 },
-        // Cozy tunic torso & sleeves (tinted via InstancedMesh.setColorAt)
-        { x: 0, y: 0.045, z: 0, w: 0.125, h: 0.12, d: 0.095, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
-        { x: -0.08, y: 0.065, z: 0, w: 0.035, h: 0.09, d: 0.05, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
-        { x: 0.08, y: 0.065, z: 0, w: 0.035, h: 0.09, d: 0.05, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
+        // Tapered lower tunic hem / waist (origin at hip height y = 0)
+        { x: 0, y: 0.0, z: 0, w: 0.068, h: 0.042, d: 0.044, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
+        // Slender upper chest & shoulders
+        { x: 0, y: 0.042, z: 0, w: 0.074, h: 0.072, d: 0.046, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
       ])
     );
 
     this.geometries.set(
       'villager_head',
       buildCompositeBoxGeometry([
-        // Rosy voxel head
-        { x: 0, y: 0.165, z: 0, w: 0.105, h: 0.095, d: 0.105, tileTop: AtlasTile.VillagerSkin, shade: 1.0 },
-        // Cozy sun-hat brim & crown
-        { x: 0, y: 0.255, z: 0, w: 0.145, h: 0.022, d: 0.145, tileTop: AtlasTile.SandTop, shade: 1.02 },
-        { x: 0, y: 0.275, z: 0, w: 0.09, h: 0.03, d: 0.09, tileTop: AtlasTile.TimberBeam, shade: 1.05 },
+        // Slender neck (origin at base of neck y = 0)
+        { x: 0, y: 0.0, z: 0, w: 0.028, h: 0.018, d: 0.028, tileTop: AtlasTile.VillagerSkin, shade: 0.92 },
+        // Rounded/layered head (chamfered silhouette instead of a single wide cube)
+        { x: 0, y: 0.016, z: 0, w: 0.062, h: 0.058, d: 0.06, tileTop: AtlasTile.VillagerSkin, shade: 1.0 },
+        { x: 0, y: 0.024, z: 0, w: 0.068, h: 0.04, d: 0.064, tileTop: AtlasTile.VillagerSkin, shade: 0.99 },
+        // Warm chestnut hair / cap crown
+        { x: 0, y: 0.066, z: -0.003, w: 0.066, h: 0.022, d: 0.066, tileTop: AtlasTile.TimberBeam, shade: 1.04 },
+        { x: 0, y: 0.042, z: -0.026, w: 0.064, h: 0.032, d: 0.018, tileTop: AtlasTile.TimberBeam, shade: 0.96 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_leg',
+      buildCompositeBoxGeometry([
+        // Thigh & calf extending downward from hip joint at y = 0
+        { x: 0, y: -0.052, z: 0, w: 0.026, h: 0.054, d: 0.028, tileTop: AtlasTile.TimberBeam, shade: 0.92 },
+        { x: 0, y: -0.094, z: 0, w: 0.022, h: 0.044, d: 0.024, tileTop: AtlasTile.VillagerSkin, shade: 0.95 },
+        // Neat shoe/boot extending slightly forward (+Z)
+        { x: 0, y: -0.112, z: 0.006, w: 0.025, h: 0.02, d: 0.036, tileTop: AtlasTile.TimberBeam, shade: 0.72 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_arm',
+      buildCompositeBoxGeometry([
+        // Tunic sleeve + forearm/hand extending downward from shoulder joint at y = 0
+        { x: 0, y: -0.044, z: 0, w: 0.023, h: 0.046, d: 0.024, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
+        { x: 0, y: -0.088, z: 0, w: 0.019, h: 0.046, d: 0.02, tileTop: AtlasTile.VillagerCloth, shade: 0.92 },
+        { x: 0, y: -0.104, z: 0, w: 0.02, h: 0.018, d: 0.021, tileTop: AtlasTile.VillagerSkin, shade: 0.98 },
       ])
     );
   }
