@@ -7,6 +7,8 @@ import { ChunkedWorld } from '../core/world/ChunkedWorld';
 import { getPrefabMetadata } from '../render/prefabs/PrefabCatalog';
 import { SceneManager } from '../render/SceneManager';
 
+export type ViewportControlMode = 'orbit' | 'pan' | 'zoom';
+
 interface ActivePointer {
   id: number;
   x: number;
@@ -21,7 +23,8 @@ export class GestureController {
   private readonly audio: CozyAudioEngine;
   private readonly onWorldChanged: () => void;
 
-  public mode: 'brush' | 'place_prefab' = 'brush';
+  public mode: 'viewport' | 'brush' | 'place_prefab' = 'viewport';
+  public viewportMode: ViewportControlMode = 'orbit';
   public activeTool: SculptToolId = 'raise';
   public activePrefabId: string | null = null;
   public placementRotation: 0 | 1 | 2 | 3 = 0;
@@ -36,12 +39,14 @@ export class GestureController {
   private pendingBuildingTap = false;
   private singleOrbitMode = false;
   private singlePanMode = false;
+  private singleZoomMode = false;
+  private suppressSingleUntilAllUp = false;
   private lastSinglePos = { x: 0, y: 0 };
   private lastHoveredCell: { wx: number; wz: number } | null = null;
 
   private lastPinchDist = 0;
   private lastMidpoint = { x: 0, y: 0 };
-  private lastTwistAngle = 0;
+  private lastThreeFingerMidpoint = { x: 0, y: 0 };
 
   constructor(params: {
     canvas: HTMLCanvasElement;
@@ -104,6 +109,7 @@ export class GestureController {
         this.lastSinglePos = { x: e.clientX, y: e.clientY };
         this.draggedFar = false;
         this.pendingBuildingTap = false;
+        this.suppressSingleUntilAllUp = false;
 
         const isRightOrMiddle = e.button === 2 || e.button === 1;
         const isShiftOrbit = e.shiftKey;
@@ -111,13 +117,24 @@ export class GestureController {
         if (e.button === 1 || (isRightOrMiddle && e.shiftKey)) {
           this.singlePanMode = true;
           this.singleOrbitMode = false;
+          this.singleZoomMode = false;
           return;
         }
 
-        if ((this.mode === 'brush' && this.activeTool === 'camera') || isRightOrMiddle || isShiftOrbit) {
+        if (isRightOrMiddle || isShiftOrbit) {
           this.singleOrbitMode = true;
           this.singlePanMode = false;
+          this.singleZoomMode = false;
           this.sceneManager.setBrushCursor(null, null, this.world, this.brushRadius);
+          return;
+        }
+
+        if (this.mode === 'viewport') {
+          this.singleOrbitMode = this.viewportMode === 'orbit';
+          this.singlePanMode = this.viewportMode === 'pan';
+          this.singleZoomMode = this.viewportMode === 'zoom';
+          this.sceneManager.setBrushCursor(null, null, this.world, this.brushRadius);
+          this.sceneManager.clearPlacementPreview();
           return;
         }
 
@@ -126,6 +143,7 @@ export class GestureController {
         if (!picked) {
           this.singleOrbitMode = true;
           this.singlePanMode = false;
+          this.singleZoomMode = false;
           return;
         }
 
@@ -152,6 +170,7 @@ export class GestureController {
 
         this.singleOrbitMode = false;
         this.singlePanMode = false;
+        this.singleZoomMode = false;
         this.brushStartTimeMs = performance.now();
         this.activeBrushSession = new TerrainBrushSession(this.world, {
           tool: this.activeTool,
@@ -160,12 +179,24 @@ export class GestureController {
         this.applyBrushAtPoint(e.clientX, e.clientY, true);
       } else if (this.pointers.size === 2) {
         this.pendingBuildingTap = false;
+        this.suppressSingleUntilAllUp = true;
         this.cancelOrCommitActiveStrokeOnPinch();
         this.singleOrbitMode = false;
         this.singlePanMode = false;
+        this.singleZoomMode = false;
         this.sceneManager.setBrushCursor(null, null, this.world, this.brushRadius);
         this.sceneManager.clearPlacementPreview();
         this.captureTwoFingerBaseline();
+      } else if (this.pointers.size >= 3) {
+        this.pendingBuildingTap = false;
+        this.suppressSingleUntilAllUp = true;
+        this.cancelOrCommitActiveStrokeOnPinch();
+        this.singleOrbitMode = false;
+        this.singlePanMode = false;
+        this.singleZoomMode = false;
+        this.sceneManager.setBrushCursor(null, null, this.world, this.brushRadius);
+        this.sceneManager.clearPlacementPreview();
+        this.captureThreeFingerBaseline();
       }
     });
 
@@ -203,6 +234,9 @@ export class GestureController {
       }
 
       if (this.pointers.size === 1) {
+        if (this.suppressSingleUntilAllUp) {
+          return;
+        }
         const p = Array.from(this.pointers.values())[0];
         const dx = p.x - this.lastSinglePos.x;
         const dy = p.y - this.lastSinglePos.y;
@@ -223,6 +257,9 @@ export class GestureController {
           this.sceneManager.updateCameraTransform();
         } else if (this.singlePanMode) {
           this.panCameraByScreenDelta(dx, dy);
+        } else if (this.singleZoomMode) {
+          this.sceneManager.cameraDistance *= Math.exp(dy * 0.006);
+          this.sceneManager.updateCameraTransform();
         } else if (this.activeFloraScatterRecorder) {
           const ndc = this.toNdc(p.x, p.y);
           const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world);
@@ -230,8 +267,10 @@ export class GestureController {
         } else if (this.activeBrushSession) {
           this.applyBrushAtPoint(p.x, p.y, false);
         }
-      } else if (this.pointers.size >= 2) {
+      } else if (this.pointers.size === 2) {
         this.handleTwoFingerMove();
+      } else if (this.pointers.size >= 3) {
+        this.handleThreeFingerMove();
       }
     });
 
@@ -277,14 +316,22 @@ export class GestureController {
 
         this.singleOrbitMode = false;
         this.singlePanMode = false;
+        this.singleZoomMode = false;
+        this.suppressSingleUntilAllUp = false;
         if (e.pointerType !== 'mouse') {
           this.sceneManager.setBrushCursor(null, null, this.world, this.brushRadius);
           this.sceneManager.clearPlacementPreview();
         }
+      } else if (this.pointers.size === 2) {
+        this.captureTwoFingerBaseline();
       } else if (this.pointers.size === 1) {
         const rem = Array.from(this.pointers.values())[0];
         this.lastSinglePos = { x: rem.x, y: rem.y };
-        this.singleOrbitMode = true;
+        if (this.mode === 'viewport') {
+          this.singleOrbitMode = this.viewportMode === 'orbit';
+          this.singlePanMode = this.viewportMode === 'pan';
+          this.singleZoomMode = this.viewportMode === 'zoom';
+        }
       }
     };
 
@@ -295,7 +342,9 @@ export class GestureController {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.sceneManager.cameraDistance += e.deltaY * 0.022;
+        // Touchpad two-finger scroll up/down or trackpad pinch zooms smoothly
+        const zoomScale = e.ctrlKey ? 0.01 : 0.003;
+        this.sceneManager.cameraDistance *= Math.exp(e.deltaY * zoomScale);
         this.sceneManager.updateCameraTransform();
       },
       { passive: false }
@@ -376,7 +425,14 @@ export class GestureController {
     const [a, b] = pts;
     this.lastPinchDist = Math.hypot(b.x - a.x, b.y - a.y);
     this.lastMidpoint = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
-    this.lastTwistAngle = Math.atan2(b.y - a.y, b.x - a.x);
+  }
+
+  private captureThreeFingerBaseline(): void {
+    const pts = Array.from(this.pointers.values());
+    if (pts.length < 3) return;
+    const sx = (pts[0].x + pts[1].x + pts[2].x) / 3;
+    const sy = (pts[0].y + pts[1].y + pts[2].y) / 3;
+    this.lastThreeFingerMidpoint = { x: sx, y: sy };
   }
 
   private handleTwoFingerMove(): void {
@@ -386,27 +442,36 @@ export class GestureController {
 
     const dist = Math.hypot(b.x - a.x, b.y - a.y);
     const mid = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
-    const angle = Math.atan2(b.y - a.y, b.x - a.x);
 
+    // 2-finger pinch = zoom
     if (this.lastPinchDist > 8) {
       const zoomRatio = this.lastPinchDist / Math.max(8, dist);
       this.sceneManager.cameraDistance *= zoomRatio;
     }
 
-    const panDx = mid.x - this.lastMidpoint.x;
-    const panDy = mid.y - this.lastMidpoint.y;
-    this.panCameraByScreenDelta(panDx, panDy);
-
-    let dAngle = angle - this.lastTwistAngle;
-    while (dAngle > Math.PI) dAngle -= Math.PI * 2;
-    while (dAngle < -Math.PI) dAngle += Math.PI * 2;
-    this.sceneManager.cameraAzimuth += dAngle * 0.85;
+    // 2-finger push and move = orbit
+    const moveDx = mid.x - this.lastMidpoint.x;
+    const moveDy = mid.y - this.lastMidpoint.y;
+    this.sceneManager.cameraAzimuth -= moveDx * 0.0075;
+    this.sceneManager.cameraPolar -= moveDy * 0.0065;
 
     this.sceneManager.updateCameraTransform();
 
     this.lastPinchDist = dist;
     this.lastMidpoint = mid;
-    this.lastTwistAngle = angle;
+  }
+
+  private handleThreeFingerMove(): void {
+    const pts = Array.from(this.pointers.values());
+    if (pts.length < 3) return;
+    const mid = {
+      x: (pts[0].x + pts[1].x + pts[2].x) / 3,
+      y: (pts[0].y + pts[1].y + pts[2].y) / 3,
+    };
+    const panDx = mid.x - this.lastThreeFingerMidpoint.x;
+    const panDy = mid.y - this.lastThreeFingerMidpoint.y;
+    this.panCameraByScreenDelta(panDx, panDy);
+    this.lastThreeFingerMidpoint = mid;
   }
 
   private panCameraByScreenDelta(dx: number, dy: number): void {

@@ -105,14 +105,18 @@ async function bootstrap(): Promise<void> {
 
   let customSeedCounter = 500;
   const hud = new HudController(hudRoot, progression, {
+    onSelectViewportControl: (mode) => {
+      gestures.mode = 'viewport';
+      gestures.viewportMode = mode;
+      gestures.activePrefabId = null;
+      sceneManager.clearPlacementPreview();
+      sceneManager.setBrushCursor(null, null, world, gestures.brushRadius);
+    },
     onSelectBrushTool: (tool) => {
       gestures.mode = 'brush';
       gestures.activeTool = tool;
       gestures.activePrefabId = null;
       sceneManager.clearPlacementPreview();
-      if (tool === 'camera') {
-        sceneManager.setBrushCursor(null, null, world, gestures.brushRadius);
-      }
     },
     onSelectPrefab: (prefabId) => {
       gestures.mode = 'place_prefab';

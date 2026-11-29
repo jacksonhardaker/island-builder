@@ -1,6 +1,7 @@
 import { MilestoneTier } from '../core/progression/MilestoneDefinitions';
 import { ProgressionEngine, ProgressionStatus } from '../core/progression/ProgressionEngine';
 import { SculptToolId } from '../core/tools/TerrainSculptor';
+import { ViewportControlMode } from '../input/GestureController';
 import { TIME_PRESETS } from '../render/lighting/TimeOfDayPresets';
 import { PREFAB_CATALOG, PrefabMetadata } from '../render/prefabs/PrefabCatalog';
 import { GraphicsQuality } from '../render/SceneManager';
@@ -10,6 +11,7 @@ import { GameIconName, renderGameIcon } from './GameIcons';
 export type DockCategory = 'sculpt' | 'paint' | 'flora' | 'buildings';
 
 export interface HudCallbacks {
+  onSelectViewportControl: (mode: ViewportControlMode) => void;
   onSelectBrushTool: (tool: SculptToolId) => void;
   onSelectPrefab: (prefabId: string) => void;
   onSelectRadius: (radius: number) => void;
@@ -39,12 +41,22 @@ const BRUSH_BUTTONS: ReadonlyArray<BrushButtonSpec> = [
   { id: 'smooth', label: 'Smooth', icon: 'waves', hint: 'Soften cliffs into gradual slopes', category: 'sculpt' },
   { id: 'lower', label: 'Carve', icon: 'dig-dug', hint: 'Lower terrain or dig ocean coves', category: 'sculpt' },
   { id: 'pond', label: 'Pond', icon: 'water-drop', hint: 'Carve & fill calm freshwater ponds', category: 'sculpt' },
-  { id: 'camera', label: 'Orbit', icon: 'compass', hint: '1-finger camera orbit (2 fingers work anytime)', category: 'sculpt' },
 
   { id: 'paint_grass', label: 'Meadow', icon: 'high-grass', hint: 'Paint lush clover grass & wildflowers', category: 'paint' },
   { id: 'paint_sand', label: 'Beach', icon: 'sand-castle', hint: 'Paint sunlit sandy shores & dunes', category: 'paint' },
   { id: 'paint_stone', label: 'Stone', icon: 'stone-block', hint: 'Paint highland limestone terraces', category: 'paint' },
   { id: 'paint_path', label: 'Path & Bridge', icon: 'stone-path', hint: 'Cobblestone paths + auto wooden bridges over water!', category: 'paint' },
+];
+
+const VIEWPORT_CONTROLS: ReadonlyArray<{
+  id: ViewportControlMode;
+  label: string;
+  icon: GameIconName;
+  hint: string;
+}> = [
+  { id: 'orbit', label: 'Orbit', icon: 'compass', hint: '1-touch Orbit: Drag to rotate camera' },
+  { id: 'pan', label: 'Pan', icon: 'move', hint: '1-touch Pan: Drag to move camera' },
+  { id: 'zoom', label: 'Zoom', icon: 'magnifying-glass', hint: '1-touch Zoom: Drag up/down to zoom' },
 ];
 
 const CATEGORY_TABS: ReadonlyArray<{ id: DockCategory; label: string; icon: GameIconName }> = [
@@ -60,7 +72,8 @@ export class HudController {
   private readonly callbacks: HudCallbacks;
 
   private activeCategory: DockCategory = 'sculpt';
-  private activeMode: 'brush' | 'prefab' = 'brush';
+  private activeMode: 'viewport' | 'brush' | 'prefab' = 'viewport';
+  private activeViewportMode: ViewportControlMode | null = 'orbit';
   private activeBrushTool: SculptToolId = 'raise';
   private activePrefabId: string | null = null;
   private activeRadius = 6;
@@ -150,6 +163,22 @@ export class HudController {
 
       <div class="milestone-toast hidden" id="milestone-toast" role="status" aria-live="polite"></div>
 
+      <aside class="viewport-rail" role="group" aria-label="1-touch viewport controls">
+        ${VIEWPORT_CONTROLS.map(
+          (v) => `
+            <button
+              class="viewport-btn ${this.activeMode === 'viewport' && this.activeViewportMode === v.id ? 'active' : ''}"
+              data-viewport="${v.id}"
+              title="${v.hint}"
+              aria-label="${v.label}"
+            >
+              ${renderGameIcon(v.icon, 'gi-icon gi-md')}
+              <span>${v.label}</span>
+            </button>
+          `
+        ).join('')}
+      </aside>
+
       <div class="modal-backdrop hidden" id="save-modal">
         <div class="modal-card">
           <div class="modal-header">
@@ -192,7 +221,7 @@ export class HudController {
 
       <footer class="hud-bottom">
         <div class="dock-meta-row">
-          <span class="tool-hint" id="tool-hint-text">Raise sandbars &amp; soft rolling hills</span>
+          <span class="tool-hint" id="tool-hint-text">1-touch Orbit: Drag to rotate camera</span>
           <div class="size-selector" id="size-group" role="group" aria-label="Brush size">
             <button class="size-chip" data-radius="3" title="Small brush">S</button>
             <button class="size-chip active" data-radius="6" title="Medium brush">M</button>
@@ -233,6 +262,13 @@ export class HudController {
     this.sizeGroup = this.root.querySelector('#size-group')!;
     this.rotateBtn = this.root.querySelector('#btn-rotate')!;
     this.dockItemsRow = this.root.querySelector('#dock-items-row')!;
+
+    this.root.querySelectorAll<HTMLButtonElement>('.viewport-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.viewport as ViewportControlMode;
+        this.selectViewportControl(mode);
+      });
+    });
 
     this.root.querySelectorAll<HTMLButtonElement>('.cat-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
@@ -480,8 +516,29 @@ export class HudController {
     this.syncMetaRowControls();
   }
 
+  private selectViewportControl(mode: ViewportControlMode): void {
+    this.activeMode = 'viewport';
+    this.activeViewportMode = mode;
+    this.activePrefabId = null;
+
+    const spec = VIEWPORT_CONTROLS.find((v) => v.id === mode);
+    if (spec) this.hintBanner.textContent = spec.hint;
+
+    this.syncViewportRail();
+    this.renderDockItems();
+    this.callbacks.onSelectViewportControl(mode);
+  }
+
+  private syncViewportRail(): void {
+    this.root.querySelectorAll<HTMLButtonElement>('.viewport-btn').forEach((btn) => {
+      const isMatch = this.activeMode === 'viewport' && btn.dataset.viewport === this.activeViewportMode;
+      btn.classList.toggle('active', isMatch);
+    });
+  }
+
   private selectBrushTool(tool: SculptToolId): void {
     this.activeMode = 'brush';
+    this.activeViewportMode = null;
     this.activeBrushTool = tool;
     this.activePrefabId = null;
 
@@ -492,22 +549,25 @@ export class HudController {
       if (spec) this.hintBanner.textContent = spec.hint;
     }
 
+    this.syncViewportRail();
     this.renderDockItems();
     this.callbacks.onSelectBrushTool(tool);
   }
 
   private selectPrefabItem(meta: PrefabMetadata): void {
     this.activeMode = 'prefab';
+    this.activeViewportMode = null;
     this.activePrefabId = meta.id;
     const actionVerb = meta.category === 'flora' ? 'Tap or drag to scatter' : 'Tap to place';
     this.hintBanner.textContent = `${actionVerb}: ${meta.hint}`;
 
+    this.syncViewportRail();
     this.renderDockItems();
     this.callbacks.onSelectPrefab(meta.id);
   }
 
   private syncMetaRowControls(): void {
-    const showSize = this.activeMode === 'brush' && this.activeBrushTool !== 'camera';
+    const showSize = this.activeMode === 'brush';
     const prefabMeta = this.activePrefabId ? PREFAB_CATALOG.find((p) => p.id === this.activePrefabId) : undefined;
     const showRotate = this.activeMode === 'prefab' && Boolean(prefabMeta?.rotatable);
 

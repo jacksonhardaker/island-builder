@@ -60,6 +60,8 @@ const ICON_NAMES = [
   'check-mark',
   'sun',
   'moon',
+  'move',
+  'magnifying-glass',
 ];
 
 const width = iconSet.width || 512;
