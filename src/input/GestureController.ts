@@ -217,6 +217,78 @@ export class GestureController {
       }
     });
 
+    let lastHoverX = -99999;
+    let lastHoverY = -99999;
+    let lastHoverMode = '';
+    let lastHoverTool = '';
+
+    const handleMouseHover = (clientX: number, clientY: number) => {
+      if (
+        clientX === lastHoverX &&
+        clientY === lastHoverY &&
+        this.mode === lastHoverMode &&
+        this.activeTool === lastHoverTool
+      ) {
+        return;
+      }
+      lastHoverX = clientX;
+      lastHoverY = clientY;
+      lastHoverMode = this.mode;
+      lastHoverTool = this.activeTool;
+
+      if (this.archipelagoMode) {
+        const ndc = this.toNdc(clientX, clientY);
+        const hitId = this.sceneManager.pickArchipelagoIslandAtNdc(ndc.x, ndc.y);
+        this.canvas.style.cursor = hitId ? 'pointer' : 'default';
+        return;
+      }
+
+      const ndc = this.toNdc(clientX, clientY);
+      const activeMeta =
+        this.mode === 'place_prefab' && this.activePrefabId ? getPrefabMetadata(this.activePrefabId) : undefined;
+      const includeModularTops =
+        Boolean(activeMeta?.isModularTimber) || (this.mode === 'brush' && this.activeTool === 'erase_prop');
+      const hit = this.sceneManager.pickWorldPoint(ndc.x, ndc.y, this.world, includeModularTops);
+      this.lastHoveredCell = hit ? { wx: hit.wx, wz: hit.wz } : null;
+
+      if (this.mode === 'place_prefab' && this.activePrefabId) {
+        this.sceneManager.setPlacementPreview(
+          this.activePrefabId,
+          hit ? hit.wx : null,
+          hit ? hit.wz : null,
+          this.placementRotation,
+          this.world
+        );
+      } else if (this.mode === 'brush') {
+        this.sceneManager.setBrushCursorWorld(
+          hit ? hit.worldX : null,
+          hit ? hit.worldZ : null,
+          this.world,
+          this.brushRadius,
+          hit ? hit.worldY : undefined
+        );
+      } else {
+        this.sceneManager.setBrushCursorWorld(null, null, this.world, this.brushRadius);
+      }
+    };
+
+    if (typeof window !== 'undefined' && 'onpointerrawupdate' in window) {
+      this.canvas.addEventListener('pointerrawupdate', ((e: PointerEvent) => {
+        if (this.pointers.size === 0 && e.pointerType === 'mouse') {
+          handleMouseHover(e.clientX, e.clientY);
+        }
+      }) as EventListener);
+    }
+
+    this.canvas.addEventListener('pointerleave', (e) => {
+      if (this.pointers.size === 0 && e.pointerType === 'mouse') {
+        lastHoverX = -99999;
+        lastHoverY = -99999;
+        this.sceneManager.setBrushCursorWorld(null, null, this.world, this.brushRadius);
+        this.sceneManager.clearPlacementPreview();
+      }
+    });
+
     this.canvas.addEventListener('pointermove', (e) => {
       if (this.pointers.has(e.pointerId)) {
         this.pointers.set(e.pointerId, { id: e.pointerId, x: e.clientX, y: e.clientY });
@@ -229,40 +301,14 @@ export class GestureController {
             this.draggedFar = true;
           }
         } else if (this.pointers.size === 0 && e.pointerType === 'mouse') {
-          const ndc = this.toNdc(e.clientX, e.clientY);
-          const hitId = this.sceneManager.pickArchipelagoIslandAtNdc(ndc.x, ndc.y);
-          this.canvas.style.cursor = hitId ? 'pointer' : 'default';
+          handleMouseHover(e.clientX, e.clientY);
         }
         return;
       }
 
       if (this.pointers.size === 0) {
         if (e.pointerType === 'mouse') {
-          const ndc = this.toNdc(e.clientX, e.clientY);
-          const activeMeta =
-            this.mode === 'place_prefab' && this.activePrefabId ? getPrefabMetadata(this.activePrefabId) : undefined;
-          const includeModularTops = Boolean(activeMeta?.isModularTimber) || (this.mode === 'brush' && this.activeTool === 'erase_prop');
-          const hit = this.sceneManager.pickWorldPoint(ndc.x, ndc.y, this.world, includeModularTops);
-          this.lastHoveredCell = hit ? { wx: hit.wx, wz: hit.wz } : null;
-
-          if (this.mode === 'place_prefab' && this.activePrefabId) {
-            this.sceneManager.setPlacementPreview(
-              this.activePrefabId,
-              hit ? hit.wx : null,
-              hit ? hit.wz : null,
-              this.placementRotation,
-              this.world
-            );
-          } else if (this.mode === 'brush') {
-            this.sceneManager.setBrushCursorWorld(
-              hit ? hit.worldX : null,
-              hit ? hit.worldZ : null,
-              this.world,
-              this.brushRadius
-            );
-          } else {
-            this.sceneManager.setBrushCursorWorld(null, null, this.world, this.brushRadius);
-          }
+          handleMouseHover(e.clientX, e.clientY);
         }
         return;
       }
@@ -462,21 +508,33 @@ export class GestureController {
     );
     if (!hit) return;
 
+    // Update GPU-composited cursor immediately so it stays 1:1 with the hardware mouse pointer
+    this.sceneManager.setBrushCursorWorld(hit.worldX, hit.worldZ, this.world, this.brushRadius, hit.worldY);
+
     // Apply grid edit at the cell calculated from the smooth circle's continuous world center
     const changed = this.activeBrushSession.applyAt(hit.wx, hit.wz, forceStamp);
     if (changed) {
       if (forceStamp) {
-        this.sceneManager.syncWorld(this.world);
+        this.sceneManager.syncWorld(this.world, {
+          interactiveStroke: true,
+          paintOnly:
+            this.activeTool === 'paint_grass' ||
+            this.activeTool === 'paint_sand' ||
+            this.activeTool === 'paint_stone',
+        });
       } else {
         // Coalesce heavy mesh/water rebuilds to once per animation frame so high-rate mouse drags never trail!
-        this.sceneManager.scheduleWorldSync(this.world);
+        const paintOnly =
+          this.activeTool === 'paint_grass' ||
+          this.activeTool === 'paint_sand' ||
+          this.activeTool === 'paint_stone';
+        this.sceneManager.scheduleWorldSync(this.world, paintOnly);
       }
       const h = this.world.getHeight(hit.wx, hit.wz);
       const soundKind =
         this.activeTool === 'pond' ? 'water' : this.activeTool === 'smooth' ? 'smooth' : 'land';
       this.audio.playSculptNote(h, soundKind);
     }
-    this.sceneManager.setBrushCursorWorld(hit.worldX, hit.worldZ, this.world, this.brushRadius);
   }
 
   private captureTwoFingerBaseline(): void {

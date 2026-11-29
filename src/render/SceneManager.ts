@@ -64,7 +64,6 @@ const LANTERN_HDR_RANGE = 4.5;
 const POINT_LIGHT_POOL_SIZE = 24;
 const HIGH_PIXEL_BUDGET = 4_500_000;
 const PERF_PIXEL_BUDGET = 1_950_000; // ~1.25-1.4 DPR on large iPad Retina for silky 60fps
-const BRUSH_RING_SEGMENTS = 56;
 
 export class SceneManager {
   public readonly renderer: THREE.WebGLRenderer;
@@ -90,6 +89,7 @@ export class SceneManager {
   private readonly smoothCursorRaw = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
   private readonly smoothCursorTemp = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
   private readonly smoothCursorGrid = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
+  private smoothCursorWorldRef: ChunkedWorld | null = null;
   private readonly lanternTexture: THREE.DataTexture;
   private readonly sharedShaderUniforms = {
     uTime: { value: 0 },
@@ -121,11 +121,16 @@ export class SceneManager {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly skyDomeMesh: THREE.Mesh;
   private readonly skyDomeMaterial: THREE.ShaderMaterial;
-  private readonly brushCursorGroup = new THREE.Group();
-  private readonly brushRingMesh: THREE.Mesh;
-  private readonly brushRingPositions = new Float32Array((BRUSH_RING_SEGMENTS + 1) * 2 * 3);
-  private lastCursorWorldPos: { x: number; z: number } | null = null;
+  private cursorOverlayEl: HTMLDivElement | null = null;
+  private cursorAnchorEl: HTMLDivElement | null = null;
+  private cursorShapeGroupEl: SVGGElement | null = null;
+  private cursorVisible = false;
+  private lastCursorMatrix: [number, number, number, number] = [0, 0, 0, 0];
+  private lastCursorWorldPos: { x: number; y: number; z: number; radiusCells: number } | null = null;
+  private readonly cursorProjScratch = new THREE.Vector3();
   private pendingWorldSync: ChunkedWorld | null = null;
+  private pendingSyncPaintOnly = false;
+  private deferredStrokeFinalization = false;
   private ghostPreviewMesh: THREE.Mesh | null = null;
   private ghostPrefabId = '';
 
@@ -274,30 +279,26 @@ export class SceneManager {
       this.pointLightPool.push(pl);
     }
 
-    const ringGeo = new THREE.BufferGeometry();
-    ringGeo.setAttribute('position', new THREE.BufferAttribute(this.brushRingPositions, 3));
-    const ringIndices: number[] = [];
-    for (let s = 0; s < BRUSH_RING_SEGMENTS; s++) {
-      const i0 = s * 2;
-      const i1 = i0 + 1;
-      const i2 = i0 + 2;
-      const i3 = i0 + 3;
-      ringIndices.push(i0, i2, i1, i1, i2, i3);
+    // Direct GPU-composited SVG 3D perspective brush cursor (zero WebGL swap-chain lag & zero Tilt-Shift blur!)
+    if (typeof document !== 'undefined' && canvas.parentElement) {
+      const overlay = document.createElement('div');
+      overlay.className = 'brush-cursor-overlay';
+      overlay.setAttribute('aria-hidden', 'true');
+      overlay.innerHTML = `
+        <div class="brush-cursor-anchor">
+          <svg class="brush-cursor-svg" width="900" height="900" viewBox="-450 -450 900 900">
+            <g class="brush-cursor-shape">
+              <circle cx="0" cy="0" r="100" fill="rgba(255, 247, 214, 0.045)" stroke="rgba(10, 24, 36, 0.34)" stroke-width="4.2" vector-effect="non-scaling-stroke" />
+              <circle cx="0" cy="0" r="100" fill="none" stroke="#fff7d6" stroke-width="2.2" stroke-opacity="0.92" vector-effect="non-scaling-stroke" />
+            </g>
+          </svg>
+        </div>
+      `;
+      canvas.insertAdjacentElement('afterend', overlay);
+      this.cursorOverlayEl = overlay;
+      this.cursorAnchorEl = overlay.querySelector<HTMLDivElement>('.brush-cursor-anchor');
+      this.cursorShapeGroupEl = overlay.querySelector<SVGGElement>('.brush-cursor-shape');
     }
-    ringGeo.setIndex(ringIndices);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: '#fff7d6',
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-      depthTest: false,
-    });
-    this.brushRingMesh = new THREE.Mesh(ringGeo, ringMat);
-    this.brushRingMesh.frustumCulled = false;
-    this.brushRingMesh.renderOrder = 10;
-    this.brushCursorGroup.add(this.brushRingMesh);
-    this.brushCursorGroup.visible = false;
-    this.scene.add(this.brushCursorGroup);
 
     this.initAmbientLife();
     this.aquaticLife = new AquaticLifeSystem(this.propCatalog, this.staticPropMaterial);
@@ -569,9 +570,20 @@ export class SceneManager {
       this.cameraTarget.z + this.cameraDistance * sinP * Math.cos(this.cameraAzimuth)
     );
     this.camera.lookAt(this.cameraTarget);
+    this.camera.updateMatrixWorld();
 
     const zoomFactor = 1.0 - THREE.MathUtils.clamp((this.cameraDistance - 10) / 48, 0, 1) * 0.35;
     this.composer.setTiltShiftParams(0.49, 0.94 * zoomFactor);
+
+    if (this.cursorVisible && this.lastCursorWorldPos) {
+      this.projectBrushCursorToScreen(
+        this.lastCursorWorldPos.x,
+        this.lastCursorWorldPos.y,
+        this.lastCursorWorldPos.z,
+        this.lastCursorWorldPos.radiusCells,
+        true
+      );
+    }
 
     if (this.graphicsQuality === 'high') {
       this.updateSunShadowPosition();
@@ -587,6 +599,7 @@ export class SceneManager {
   }
 
   private bakeSmoothCursorHeightfield(world: ChunkedWorld): void {
+    this.smoothCursorWorldRef = world;
     const seaY = waterStepsToWorldY(SEA_LEVEL_STEPS);
     this.smoothCursorRaw.fill(seaY);
 
@@ -653,28 +666,120 @@ export class SceneManager {
     }
   }
 
-  private sampleMacroSmoothSurfaceY(worldX: number, worldZ: number): number {
+  /**
+   * Evaluates a C2-continuous Uniform Cubic B-Spline over the Gaussian-smoothed heightfield.
+   * Preserves linear slopes identically (zero 0.25u periodic wobble) and has continuous 1st & 2nd derivatives!
+   */
+  private sampleMacroSmoothSurfaceY(world: ChunkedWorld, worldX: number, worldZ: number): number {
+    if (this.smoothCursorWorldRef !== world) {
+      this.bakeSmoothCursorHeightfield(world);
+    }
+
     const gx = worldX / BLOCK_WORLD_SIZE + HALF_LANTERN_CELLS - 0.5;
     const gz = worldZ / BLOCK_WORLD_SIZE + HALF_LANTERN_CELLS - 0.5;
-    const x0 = Math.max(0, Math.min(LANTERN_TEX_SIZE - 2, Math.floor(gx)));
-    const z0 = Math.max(0, Math.min(LANTERN_TEX_SIZE - 2, Math.floor(gz)));
-    const rawFx = Math.max(0, Math.min(1, gx - x0));
-    const rawFz = Math.max(0, Math.min(1, gz - z0));
+    const ix = Math.floor(gx);
+    const iz = Math.floor(gz);
+    const tx = gx - ix;
+    const tz = gz - iz;
 
-    // C1-continuous smoothstep interpolation eliminates cell-edge slope kinks
-    const fx = rawFx * rawFx * (3 - 2 * rawFx);
-    const fz = rawFz * rawFz * (3 - 2 * rawFz);
+    const maxIdx = LANTERN_TEX_SIZE - 1;
+    const x0 = Math.max(0, Math.min(maxIdx, ix - 1));
+    const x1 = Math.max(0, Math.min(maxIdx, ix));
+    const x2 = Math.max(0, Math.min(maxIdx, ix + 1));
+    const x3 = Math.max(0, Math.min(maxIdx, ix + 2));
 
-    const r0 = z0 * LANTERN_TEX_SIZE;
-    const r1 = (z0 + 1) * LANTERN_TEX_SIZE;
-    const y00 = this.smoothCursorGrid[r0 + x0];
-    const y10 = this.smoothCursorGrid[r0 + x0 + 1];
-    const y01 = this.smoothCursorGrid[r1 + x0];
-    const y11 = this.smoothCursorGrid[r1 + x0 + 1];
+    const z0 = Math.max(0, Math.min(maxIdx, iz - 1)) * LANTERN_TEX_SIZE;
+    const z1 = Math.max(0, Math.min(maxIdx, iz)) * LANTERN_TEX_SIZE;
+    const z2 = Math.max(0, Math.min(maxIdx, iz + 1)) * LANTERN_TEX_SIZE;
+    const z3 = Math.max(0, Math.min(maxIdx, iz + 2)) * LANTERN_TEX_SIZE;
 
-    const y0 = y00 + (y10 - y00) * fx;
-    const y1 = y01 + (y11 - y01) * fx;
-    return y0 + (y1 - y0) * fz;
+    const tx2 = tx * tx;
+    const tx3 = tx2 * tx;
+    const omx = 1 - tx;
+    const wx0 = (omx * omx * omx) / 6;
+    const wx1 = (3 * tx3 - 6 * tx2 + 4) / 6;
+    const wx2 = (-3 * tx3 + 3 * tx2 + 3 * tx + 1) / 6;
+    const wx3 = tx3 / 6;
+
+    const tz2 = tz * tz;
+    const tz3 = tz2 * tz;
+    const omz = 1 - tz;
+    const wz0 = (omz * omz * omz) / 6;
+    const wz1 = (3 * tz3 - 6 * tz2 + 4) / 6;
+    const wz2 = (-3 * tz3 + 3 * tz2 + 3 * tz + 1) / 6;
+    const wz3 = tz3 / 6;
+
+    const g = this.smoothCursorGrid;
+    const r0 = g[z0 + x0] * wx0 + g[z0 + x1] * wx1 + g[z0 + x2] * wx2 + g[z0 + x3] * wx3;
+    const r1 = g[z1 + x0] * wx0 + g[z1 + x1] * wx1 + g[z1 + x2] * wx2 + g[z1 + x3] * wx3;
+    const r2 = g[z2 + x0] * wx0 + g[z2 + x1] * wx1 + g[z2 + x2] * wx2 + g[z2 + x3] * wx3;
+    const r3 = g[z3 + x0] * wx0 + g[z3 + x1] * wx1 + g[z3 + x2] * wx2 + g[z3 + x3] * wx3;
+
+    return r0 * wz0 + r1 * wz1 + r2 * wz2 + r3 * wz3;
+  }
+
+  private hideBrushCursorOverlay(): void {
+    this.lastCursorWorldPos = null;
+    if (this.cursorVisible) {
+      this.cursorVisible = false;
+      if (this.cursorOverlayEl) {
+        this.cursorOverlayEl.style.display = 'none';
+      }
+    }
+  }
+
+  private projectPointToScreen(x: number, y: number, z: number, width: number, height: number): { sx: number; sy: number } {
+    this.cursorProjScratch.set(x, y, z).project(this.camera);
+    return {
+      sx: (this.cursorProjScratch.x * 0.5 + 0.5) * width,
+      sy: (-this.cursorProjScratch.y * 0.5 + 0.5) * height,
+    };
+  }
+
+  private projectBrushCursorToScreen(
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    radiusCells: number,
+    forceShapeUpdate = false
+  ): void {
+    if (!this.cursorOverlayEl || !this.cursorAnchorEl || !this.cursorShapeGroupEl) return;
+
+    const w = this.renderer.domElement.clientWidth || window.innerWidth;
+    const h = this.renderer.domElement.clientHeight || window.innerHeight;
+    const outerR = Math.max(0.2, (radiusCells + 0.5) * BLOCK_WORLD_SIZE);
+
+    const center = this.projectPointToScreen(worldX, worldY, worldZ, w, h);
+    const pxPlus = this.projectPointToScreen(worldX + outerR, worldY, worldZ, w, h);
+    const pxMinus = this.projectPointToScreen(worldX - outerR, worldY, worldZ, w, h);
+    const pzPlus = this.projectPointToScreen(worldX, worldY, worldZ + outerR, w, h);
+    const pzMinus = this.projectPointToScreen(worldX, worldY, worldZ - outerR, w, h);
+
+    // Sub-pixel GPU compositor translation (zero layout, zero paint, zero WebGL swap-chain delay!)
+    this.cursorAnchorEl.style.transform = `translate3d(${center.sx.toFixed(2)}px, ${center.sy.toFixed(2)}px, 0)`;
+
+    const a = (pxPlus.sx - pxMinus.sx) * 0.005; // 0.5 / 100 (SVG base circle r=100)
+    const b = (pxPlus.sy - pxMinus.sy) * 0.005;
+    const c = (pzPlus.sx - pzMinus.sx) * 0.005;
+    const d = (pzPlus.sy - pzMinus.sy) * 0.005;
+
+    const [la, lb, lc, ld] = this.lastCursorMatrix;
+    if (
+      forceShapeUpdate ||
+      !this.cursorVisible ||
+      Math.abs(a - la) + Math.abs(b - lb) + Math.abs(c - lc) + Math.abs(d - ld) > 0.006
+    ) {
+      this.lastCursorMatrix = [a, b, c, d];
+      this.cursorShapeGroupEl.setAttribute(
+        'transform',
+        `matrix(${a.toFixed(4)} ${b.toFixed(4)} ${c.toFixed(4)} ${d.toFixed(4)} 0 0)`
+      );
+    }
+
+    if (!this.cursorVisible) {
+      this.cursorVisible = true;
+      this.cursorOverlayEl.style.display = 'block';
+    }
   }
 
   public setBrushCursor(wx: number | null, wz: number | null, world: ChunkedWorld, radiusCells: number): void {
@@ -694,65 +799,48 @@ export class SceneManager {
     worldX: number | null,
     worldZ: number | null,
     world: ChunkedWorld,
-    radiusCells: number
+    radiusCells: number,
+    worldYOverride?: number
   ): void {
     this.clearPlacementPreview();
     if (worldX === null || worldZ === null) {
-      this.lastCursorWorldPos = null;
-      this.brushCursorGroup.visible = false;
+      this.hideBrushCursorOverlay();
       return;
     }
     const wx = worldToCellCoord(worldX);
     const wz = worldToCellCoord(worldZ);
     if (!world.isWithinPlayableBounds(wx, wz)) {
-      this.lastCursorWorldPos = null;
-      this.brushCursorGroup.visible = false;
+      this.hideBrushCursorOverlay();
       return;
     }
 
-    this.lastCursorWorldPos = { x: worldX, z: worldZ };
-    const outerR = Math.max(0.2, (radiusCells + 0.5) * BLOCK_WORLD_SIZE);
-    const bandWidth = Math.min(0.09, Math.max(0.055, outerR * 0.045));
-    const innerR = Math.max(0.05, outerR - bandWidth);
-
-    // Conform the 56-segment ribbon gently onto the macro-smoothed terrain so Large circles never heave or lag!
-    const posArr = this.brushRingPositions;
-    for (let s = 0; s <= BRUSH_RING_SEGMENTS; s++) {
-      const a = (s / BRUSH_RING_SEGMENTS) * Math.PI * 2;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-
-      const ix = worldX + ca * innerR;
-      const iz = worldZ + sa * innerR;
-      const iy = this.sampleMacroSmoothSurfaceY(ix, iz) + 0.05;
-
-      const ox = worldX + ca * outerR;
-      const oz = worldZ + sa * outerR;
-      const oy = this.sampleMacroSmoothSurfaceY(ox, oz) + 0.05;
-
-      const base = s * 6;
-      posArr[base] = ix;
-      posArr[base + 1] = iy;
-      posArr[base + 2] = iz;
-      posArr[base + 3] = ox;
-      posArr[base + 4] = oy;
-      posArr[base + 5] = oz;
-    }
-
-    const attr = this.brushRingMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-    attr.needsUpdate = true;
-    this.brushCursorGroup.position.set(0, 0, 0);
-    this.brushCursorGroup.visible = true;
+    const hitY = worldYOverride ?? this.sampleMacroSmoothSurfaceY(world, worldX, worldZ);
+    this.lastCursorWorldPos = { x: worldX, y: hitY, z: worldZ, radiusCells };
+    this.projectBrushCursorToScreen(worldX, hitY, worldZ, radiusCells, false);
   }
 
   public refreshCursorRadius(world: ChunkedWorld, radiusCells: number): void {
-    if (this.brushCursorGroup.visible && this.lastCursorWorldPos) {
-      this.setBrushCursorWorld(this.lastCursorWorldPos.x, this.lastCursorWorldPos.z, world, radiusCells);
+    if (this.cursorVisible && this.lastCursorWorldPos) {
+      this.lastCursorWorldPos.radiusCells = radiusCells;
+      this.projectBrushCursorToScreen(
+        this.lastCursorWorldPos.x,
+        this.lastCursorWorldPos.y,
+        this.lastCursorWorldPos.z,
+        radiusCells,
+        true
+      );
+    } else {
+      void world;
     }
   }
 
-  public scheduleWorldSync(world: ChunkedWorld): void {
-    this.pendingWorldSync = world;
+  public scheduleWorldSync(world: ChunkedWorld, paintOnly = false): void {
+    if (this.pendingWorldSync === world) {
+      this.pendingSyncPaintOnly = this.pendingSyncPaintOnly && paintOnly;
+    } else {
+      this.pendingWorldSync = world;
+      this.pendingSyncPaintOnly = paintOnly;
+    }
   }
 
   public setPlacementPreview(
@@ -762,7 +850,7 @@ export class SceneManager {
     rotationQuarterTurns: 0 | 1 | 2 | 3,
     world: ChunkedWorld
   ): void {
-    this.brushCursorGroup.visible = false;
+    this.hideBrushCursorOverlay();
     if (!prefabId || wx === null || wz === null || !world.isWithinPlayableBounds(wx, wz)) {
       this.clearPlacementPreview();
       return;
@@ -839,7 +927,7 @@ export class SceneManager {
 
   public showArchipelago(islands: ReadonlyArray<SavedIslandRecord>): ArchipelagoIslandMarker[] {
     this.clearPlacementPreview();
-    this.brushCursorGroup.visible = false;
+    this.hideBrushCursorOverlay();
     this.cameraArrivalTween = null;
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -865,7 +953,7 @@ export class SceneManager {
     this.archipelagoScene = null;
     this.propScaleMultiplier = 1.0;
     this.clearPlacementPreview();
-    this.brushCursorGroup.visible = false;
+    this.hideBrushCursorOverlay();
 
     this.cameraTarget.set(0, 2.2, 0);
     this.cameraAzimuth = THREE.MathUtils.degToRad(38);
@@ -932,19 +1020,33 @@ export class SceneManager {
     return this.villagerSystem?.getVillagerCount() ?? 0;
   }
 
-  public syncWorld(world: ChunkedWorld): void {
+  public syncWorld(
+    world: ChunkedWorld,
+    options?: { interactiveStroke?: boolean; paintOnly?: boolean }
+  ): void {
+    const interactiveStroke = Boolean(options?.interactiveStroke);
+    const paintOnly = Boolean(options?.paintOnly);
+
     if (this.cachedWorldRef !== world) {
       this.clearChunkMeshes();
       world.markAllChunksDirty();
       this.lastSyncedWorldVersion = -1;
+      this.deferredStrokeFinalization = false;
       this.cachedWorldRef = world;
     }
 
-    if (world.versionCounter === this.lastSyncedWorldVersion && this.chunkMeshes.size > 0) {
+    const alreadySyncedVersion =
+      world.versionCounter === this.lastSyncedWorldVersion && this.chunkMeshes.size > 0;
+    if (alreadySyncedVersion && (!this.deferredStrokeFinalization || interactiveStroke)) {
       return;
     }
+
     const dirtyChunks = world.consumeDirtyChunks();
-    if (dirtyChunks.length === 0 && world.versionCounter === this.lastSyncedWorldVersion) {
+    if (
+      dirtyChunks.length === 0 &&
+      alreadySyncedVersion &&
+      (!this.deferredStrokeFinalization || interactiveStroke)
+    ) {
       return;
     }
 
@@ -967,15 +1069,28 @@ export class SceneManager {
       }
     }
 
-    this.rebuildInstancedProps(world);
-    this.refreshLightsForQualityAndView(true);
-    this.waterSystem.syncFromWorld(world);
-    this.bakeSmoothCursorHeightfield(world);
-    this.villagerSystem.syncFromWorld(world, !this.isArchipelagoMode());
-    this.renderer.shadowMap.needsUpdate = true;
+    if (interactiveStroke) {
+      // Fast mid-drag path: skip heavy O(N) lightmap/villager rebuilds until pointerup so Large brushes stay 120fps!
+      if (!paintOnly) {
+        this.rebuildInstancedProps(world);
+        this.waterSystem.syncFromWorld(world);
+        this.bakeSmoothCursorHeightfield(world);
+      }
+      this.deferredStrokeFinalization = true;
+    } else {
+      this.rebuildInstancedProps(world);
+      this.refreshLightsForQualityAndView(true);
+      this.waterSystem.syncFromWorld(world);
+      this.bakeSmoothCursorHeightfield(world);
+      this.villagerSystem.syncFromWorld(world, !this.isArchipelagoMode());
+      this.renderer.shadowMap.needsUpdate = true;
+      this.deferredStrokeFinalization = false;
+    }
+
     this.lastSyncedWorldVersion = world.versionCounter;
     if (this.pendingWorldSync === world) {
       this.pendingWorldSync = null;
+      this.pendingSyncPaintOnly = false;
     }
   }
 
@@ -1441,9 +1556,9 @@ export class SceneManager {
     const seaY = waterStepsToWorldY(SEA_LEVEL_STEPS);
     const tMax = dir.y < 0 ? Math.min(180, (0 - rayOrigin.y) / dir.y) : 180;
 
-    // Continuous C1 smooth heightfield raycast for sculpt/paint brushes (zero grid quantization!)
+    // Continuous C2 Cubic B-Spline heightfield raycast for sculpt/paint brushes (zero grid quantization!)
     if (!includeModularTops) {
-      const stepSize = 0.08;
+      const stepSize = 0.06;
       let prevT = Math.max(0, tStart);
       for (let t = prevT; t <= tMax; t += stepSize) {
         const px = rayOrigin.x + dir.x * t;
@@ -1456,16 +1571,16 @@ export class SceneManager {
           continue;
         }
 
-        const surfY = this.sampleMacroSmoothSurfaceY(px, pz);
+        const surfY = this.sampleMacroSmoothSurfaceY(world, px, pz);
         if (py <= surfY) {
           let lo = prevT;
           let hi = t;
-          for (let iter = 0; iter < 8; iter++) {
+          for (let iter = 0; iter < 10; iter++) {
             const mid = (lo + hi) * 0.5;
             const mx = rayOrigin.x + dir.x * mid;
             const my = rayOrigin.y + dir.y * mid;
             const mz = rayOrigin.z + dir.z * mid;
-            if (my <= this.sampleMacroSmoothSurfaceY(mx, mz)) {
+            if (my <= this.sampleMacroSmoothSurfaceY(world, mx, mz)) {
               hi = mid;
             } else {
               lo = mid;
@@ -1544,6 +1659,16 @@ export class SceneManager {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w * dpr, h * dpr);
+
+    if (this.cursorVisible && this.lastCursorWorldPos) {
+      this.projectBrushCursorToScreen(
+        this.lastCursorWorldPos.x,
+        this.lastCursorWorldPos.y,
+        this.lastCursorWorldPos.z,
+        this.lastCursorWorldPos.radiusCells,
+        true
+      );
+    }
   }
 
   public renderFrame(elapsedSeconds: number): void {
@@ -1553,8 +1678,10 @@ export class SceneManager {
 
     if (this.pendingWorldSync) {
       const targetWorld = this.pendingWorldSync;
+      const paintOnly = this.pendingSyncPaintOnly;
       this.pendingWorldSync = null;
-      this.syncWorld(targetWorld);
+      this.pendingSyncPaintOnly = false;
+      this.syncWorld(targetWorld, { interactiveStroke: true, paintOnly });
     }
 
     if (this.cameraArrivalTween) {
@@ -1667,5 +1794,9 @@ export class SceneManager {
     this.waterSystem.dispose();
     this.composer.dispose();
     this.renderer.dispose();
+    if (this.cursorOverlayEl) {
+      this.cursorOverlayEl.remove();
+      this.cursorOverlayEl = null;
+    }
   }
 }
