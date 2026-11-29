@@ -263,10 +263,11 @@ body,
 
 .lighting-bar {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  border-radius: 999px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 6px 10px 7px;
+  border-radius: 18px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(14px);
@@ -275,29 +276,90 @@ body,
 }
 
 .time-presets {
-  display: flex;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(58px, 1fr));
+  gap: 4px;
 }
 
 .preset-chip {
-  border: none;
-  background: transparent;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
   color: var(--text-muted);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   padding: 4px 8px;
   border-radius: 999px;
   cursor: pointer;
+  text-align: center;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
-.preset-chip.active {
-  background: var(--accent-bg);
-  color: var(--accent-warm);
+.preset-chip:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.preset-chip-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-radius: 3px;
+  background: rgba(255, 224, 158, 0.3);
+  box-shadow: inset 0 0 0 1px rgba(255, 224, 158, 0.48);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.preset-chip-label {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.time-slider-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  /* Aligns the 14px slider thumb center 1:1 with the centers of Morning (0%), Midday (33%), Sunset (67%), Dusk (100%) */
+  padding: 0 calc(12.5% - 8.5px);
 }
 
 .time-slider {
-  width: 72px;
-  accent-color: var(--accent-warm);
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  margin: 2px 0;
+  border-radius: 999px;
+  background: rgba(8, 18, 28, 0.52);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+  outline: none;
+}
+
+.time-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent-warm);
+  border: 1.5px solid #fff7e0;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.time-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent-warm);
+  border: 1.5px solid #fff7e0;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }
 
@@ -459,7 +521,7 @@ body,
 /* Subtle PWA Update Toast */
 .pwa-update-toast {
   position: fixed;
-  top: calc(max(10px, env(safe-area-inset-top)) + 48px);
+  top: calc(max(10px, env(safe-area-inset-top)) + 68px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 32;

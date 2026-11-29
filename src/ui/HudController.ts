@@ -172,19 +172,24 @@ export class HudController {
         <div class="lighting-bar" role="group" aria-label="Time of day lighting">
           <div class="time-presets">
             ${TIME_PRESETS.map(
-              (p) =>
-                `<button class="preset-chip" data-time="${p.t}" title="${p.label}">${p.label}</button>`
+              (p, idx) =>
+                `<button class="preset-chip" data-time="${p.t}" data-index="${idx}" title="${p.label}">
+                  <span class="preset-chip-fill" aria-hidden="true"></span>
+                  <span class="preset-chip-label">${p.label}</span>
+                </button>`
             ).join('')}
           </div>
-          <input
-            type="range"
-            class="time-slider"
-            min="0"
-            max="1"
-            step="0.01"
-            value="0.33"
-            aria-label="Sun position scrubber"
-          />
+          <div class="time-slider-row">
+            <input
+              type="range"
+              class="time-slider"
+              min="0"
+              max="1"
+              step="0.005"
+              value="0.33"
+              aria-label="Sun position scrubber"
+            />
+          </div>
         </div>
 
         <div class="action-cluster">
@@ -873,9 +878,50 @@ export class HudController {
   }
 
   private updateActiveTimeChip(t: number): void {
-    this.root.querySelectorAll<HTMLButtonElement>('.preset-chip').forEach((chip) => {
-      const ct = Number(chip.dataset.time ?? 0);
-      chip.classList.toggle('active', Math.abs(ct - t) < 0.08);
+    const clamped = Math.max(0, Math.min(1, t));
+    const maxSeg = TIME_PRESETS.length - 1;
+    let u = 0;
+    for (let k = 0; k < maxSeg; k++) {
+      const t0 = TIME_PRESETS[k].t;
+      const t1 = TIME_PRESETS[k + 1].t;
+      if (clamped >= t0 && clamped <= t1) {
+        u = k + (clamped - t0) / Math.max(0.0001, t1 - t0);
+        break;
+      }
+    }
+
+    this.root.querySelectorAll<HTMLButtonElement>('.preset-chip').forEach((chip, idx) => {
+      const i = Number(chip.dataset.index ?? idx);
+      const start = Math.max(i, u);
+      const end = Math.min(i + 1, u + 1);
+      const fillWidth = Math.max(0, end - start);
+      const fillLeft = fillWidth > 0 ? start - i : 0;
+
+      chip.classList.toggle('active', fillWidth >= 0.5);
+      chip.setAttribute('aria-pressed', fillWidth >= 0.5 ? 'true' : 'false');
+
+      const fillEl = chip.querySelector<HTMLElement>('.preset-chip-fill');
+      if (fillEl) {
+        if (fillWidth <= 0.004) {
+          fillEl.style.opacity = '0';
+          fillEl.style.width = '0%';
+          fillEl.style.left = '0%';
+        } else {
+          fillEl.style.opacity = '1';
+          fillEl.style.left = `${(fillLeft * 100).toFixed(2)}%`;
+          fillEl.style.width = `${(fillWidth * 100).toFixed(2)}%`;
+        }
+      }
+
+      const labelEl = chip.querySelector<HTMLElement>('.preset-chip-label');
+      if (labelEl) {
+        // Smoothly warm the label text from muted sky-white (240,248,255,0.78) to sunlit gold (#ffe09e)
+        const r = Math.round(240 + (255 - 240) * fillWidth);
+        const g = Math.round(248 + (224 - 248) * fillWidth);
+        const b = Math.round(255 + (158 - 255) * fillWidth);
+        const a = 0.78 + 0.22 * fillWidth;
+        labelEl.style.color = `rgba(${r}, ${g}, ${b}, ${a.toFixed(2)})`;
+      }
     });
   }
 
