@@ -475,7 +475,10 @@ export class GestureController {
   }
 
   private panCameraByScreenDelta(dx: number, dy: number): void {
-    const panSpeed = this.sceneManager.cameraDistance * 0.0016;
+    const fovRad = THREE.MathUtils.degToRad(this.sceneManager.camera.fov);
+    const visibleWorldHeight = 2 * this.sceneManager.cameraDistance * Math.tan(fovRad * 0.5);
+    const worldPerPixel = visibleWorldHeight / Math.max(1, this.canvas.clientHeight || window.innerHeight);
+
     const forward = new THREE.Vector3();
     this.sceneManager.camera.getWorldDirection(forward);
     forward.y = 0;
@@ -483,8 +486,8 @@ export class GestureController {
 
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
 
-    this.sceneManager.cameraTarget.addScaledVector(right, -dx * panSpeed);
-    this.sceneManager.cameraTarget.addScaledVector(forward, dy * panSpeed);
+    this.sceneManager.cameraTarget.addScaledVector(right, -dx * worldPerPixel);
+    this.sceneManager.cameraTarget.addScaledVector(forward, dy * worldPerPixel);
     this.sceneManager.updateCameraTransform();
   }
 }
