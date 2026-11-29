@@ -621,49 +621,86 @@ export class VoxelPrefabCatalog {
       ])
     );
 
-    // Slender 6-part Articulated Villager (Torso, Head, Left/Right Hip-Pivoted Legs, Left/Right Shoulder-Pivoted Arms)
+    // Complex 15-Bone Articulated Human Skeleton:
+    // Pelvis -> Waist -> Chest -> Neck/Head + 3-joint Arms (Shoulder/Elbow/Wrist) + 3-joint Legs (Hip/Knee/Ankle)
     this.geometries.set(
-      'villager_torso',
+      'villager_pelvis',
       buildCompositeBoxGeometry([
-        // Tapered lower tunic hem / waist (origin at hip height y = 0)
-        { x: 0, y: 0.0, z: 0, w: 0.068, h: 0.042, d: 0.044, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
-        // Slender upper chest & shoulders
-        { x: 0, y: 0.042, z: 0, w: 0.074, h: 0.072, d: 0.046, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
+        // Hip girdle & belt (origin at hip socket plane y = 0, waist pivot sits at y = +0.028)
+        { x: 0, y: -0.012, z: 0, w: 0.058, h: 0.026, d: 0.038, tileTop: AtlasTile.TimberBeam, shade: 0.88 },
+        { x: 0, y: 0.012, z: 0, w: 0.056, h: 0.018, d: 0.038, tileTop: AtlasTile.VillagerCloth, shade: 0.92 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_chest',
+      buildCompositeBoxGeometry([
+        // Pivots at waist (0, 0, 0) for 3D waist bend & twist; neck sits at y = +0.086, shoulders at (±0.044, +0.076, 0)
+        { x: 0, y: -0.006, z: 0, w: 0.054, h: 0.038, d: 0.038, tileTop: AtlasTile.VillagerCloth, shade: 0.95 },
+        { x: 0, y: 0.03, z: 0, w: 0.068, h: 0.056, d: 0.043, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
       ])
     );
 
     this.geometries.set(
       'villager_head',
       buildCompositeBoxGeometry([
-        // Slender neck (origin at base of neck y = 0)
-        { x: 0, y: 0.0, z: 0, w: 0.028, h: 0.018, d: 0.028, tileTop: AtlasTile.VillagerSkin, shade: 0.92 },
-        // Rounded/layered head (chamfered silhouette instead of a single wide cube)
-        { x: 0, y: 0.016, z: 0, w: 0.062, h: 0.058, d: 0.06, tileTop: AtlasTile.VillagerSkin, shade: 1.0 },
-        { x: 0, y: 0.024, z: 0, w: 0.068, h: 0.04, d: 0.064, tileTop: AtlasTile.VillagerSkin, shade: 0.99 },
-        // Warm chestnut hair / cap crown
-        { x: 0, y: 0.066, z: -0.003, w: 0.066, h: 0.022, d: 0.066, tileTop: AtlasTile.TimberBeam, shade: 1.04 },
-        { x: 0, y: 0.042, z: -0.026, w: 0.064, h: 0.032, d: 0.018, tileTop: AtlasTile.TimberBeam, shade: 0.96 },
+        // Pivots at base of neck (0, 0, 0)
+        { x: 0, y: -0.003, z: 0, w: 0.026, h: 0.02, d: 0.026, tileTop: AtlasTile.VillagerSkin, shade: 0.92 },
+        { x: 0, y: 0.015, z: 0, w: 0.058, h: 0.056, d: 0.058, tileTop: AtlasTile.VillagerSkin, shade: 1.0 },
+        { x: 0, y: 0.023, z: 0, w: 0.064, h: 0.038, d: 0.062, tileTop: AtlasTile.VillagerSkin, shade: 0.99 },
+        // Hair & cap crown
+        { x: 0, y: 0.063, z: -0.003, w: 0.064, h: 0.021, d: 0.064, tileTop: AtlasTile.TimberBeam, shade: 1.04 },
+        { x: 0, y: 0.04, z: -0.025, w: 0.062, h: 0.032, d: 0.018, tileTop: AtlasTile.TimberBeam, shade: 0.96 },
+      ])
+    );
+
+    // 3-Joint Leg Segments: Hip -> Thigh (len 0.056) -> Knee -> Shin (len 0.052) -> Ankle -> Foot (sole -0.016)
+    this.geometries.set(
+      'villager_thigh',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.03, z: 0, w: 0.024, h: 0.036, d: 0.026, tileTop: AtlasTile.TimberBeam, shade: 0.94 },
+        { x: 0, y: -0.058, z: 0, w: 0.021, h: 0.032, d: 0.023, tileTop: AtlasTile.TimberBeam, shade: 0.9 },
       ])
     );
 
     this.geometries.set(
-      'villager_leg',
+      'villager_shin',
       buildCompositeBoxGeometry([
-        // Thigh & calf extending downward from hip joint at y = 0
-        { x: 0, y: -0.052, z: 0, w: 0.026, h: 0.054, d: 0.028, tileTop: AtlasTile.TimberBeam, shade: 0.92 },
-        { x: 0, y: -0.094, z: 0, w: 0.022, h: 0.044, d: 0.024, tileTop: AtlasTile.VillagerSkin, shade: 0.95 },
-        // Neat shoe/boot extending slightly forward (+Z)
-        { x: 0, y: -0.112, z: 0.006, w: 0.025, h: 0.02, d: 0.036, tileTop: AtlasTile.TimberBeam, shade: 0.72 },
+        // Knee joint overlap cap + slender calf down to ankle at y = -0.052
+        { x: 0, y: -0.026, z: 0, w: 0.02, h: 0.032, d: 0.021, tileTop: AtlasTile.VillagerSkin, shade: 0.96 },
+        { x: 0, y: -0.052, z: 0, w: 0.017, h: 0.028, d: 0.018, tileTop: AtlasTile.VillagerSkin, shade: 0.93 },
       ])
     );
 
     this.geometries.set(
-      'villager_arm',
+      'villager_foot',
       buildCompositeBoxGeometry([
-        // Tunic sleeve + forearm/hand extending downward from shoulder joint at y = 0
-        { x: 0, y: -0.044, z: 0, w: 0.023, h: 0.046, d: 0.024, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
-        { x: 0, y: -0.088, z: 0, w: 0.019, h: 0.046, d: 0.02, tileTop: AtlasTile.VillagerCloth, shade: 0.92 },
-        { x: 0, y: -0.104, z: 0, w: 0.02, h: 0.018, d: 0.021, tileTop: AtlasTile.VillagerSkin, shade: 0.98 },
+        // Pivots at ankle (0, 0, 0); shoe extends forward (+Z) with sole at y = -0.016
+        { x: 0, y: -0.016, z: 0.008, w: 0.022, h: 0.019, d: 0.038, tileTop: AtlasTile.TimberBeam, shade: 0.72 },
+      ])
+    );
+
+    // 3-Joint Arm Segments: Shoulder -> UpperArm (len 0.046) -> Elbow -> Forearm (len 0.042) -> Wrist -> Hand (len 0.020)
+    this.geometries.set(
+      'villager_upper_arm',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.046, z: 0, w: 0.021, h: 0.052, d: 0.022, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_forearm',
+      buildCompositeBoxGeometry([
+        { x: 0, y: -0.022, z: 0, w: 0.018, h: 0.026, d: 0.019, tileTop: AtlasTile.VillagerCloth, shade: 0.92 },
+        { x: 0, y: -0.043, z: 0, w: 0.016, h: 0.024, d: 0.017, tileTop: AtlasTile.VillagerSkin, shade: 0.96 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_hand',
+      buildCompositeBoxGeometry([
+        // Pivots at wrist (0, 0, 0)
+        { x: 0, y: -0.019, z: 0.002, w: 0.016, h: 0.021, d: 0.019, tileTop: AtlasTile.VillagerSkin, shade: 1.0 },
       ])
     );
   }

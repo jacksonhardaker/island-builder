@@ -42,6 +42,7 @@ interface VillagerAgent {
   pathIndex: number;
   walkPhase: number;
   limbSwingBlend: number;
+  postureBlend: number; // Smoothly blends waist/limb interaction poses (bending at flora, peering at piers, waving)
   scaleVisibility: number; // 0 (indoors) .. 1 (outdoors)
 }
 
@@ -55,6 +56,18 @@ const TUNIC_PALETTE: ReadonlyArray<string> = [
   '#38a3a5', // Lagoon teal
   '#d9a05b', // Warm ochre
 ];
+
+// Anatomical segment lengths (local character units before baseFigureScale)
+const THIGH_LEN = 0.056;
+const SHIN_LEN = 0.052;
+const FOOT_SOLE_H = 0.016;
+const WAIST_Y = 0.028;
+const NECK_Y = 0.086;
+const SHOULDER_X = 0.044;
+const SHOULDER_Y = 0.076;
+const HIP_X = 0.018;
+const UPPER_ARM_LEN = 0.046;
+const FOREARM_LEN = 0.042;
 
 function computeStandingWorldY(world: ChunkedWorld, wx: number, wz: number): number {
   const h = world.getHeight(wx, wz);
@@ -182,12 +195,29 @@ function findCozyWalkPath(
 export class VillagerSystem {
   public readonly group = new THREE.Group();
 
-  private readonly torsoBatch: THREE.InstancedMesh;
+  // 15-Bone Hierarchical Skeleton Instanced Batches
+  private readonly pelvisBatch: THREE.InstancedMesh;
+  private readonly chestBatch: THREE.InstancedMesh;
   private readonly headBatch: THREE.InstancedMesh;
-  private readonly leftLegBatch: THREE.InstancedMesh;
-  private readonly rightLegBatch: THREE.InstancedMesh;
-  private readonly leftArmBatch: THREE.InstancedMesh;
-  private readonly rightArmBatch: THREE.InstancedMesh;
+
+  private readonly leftThighBatch: THREE.InstancedMesh;
+  private readonly leftShinBatch: THREE.InstancedMesh;
+  private readonly leftFootBatch: THREE.InstancedMesh;
+
+  private readonly rightThighBatch: THREE.InstancedMesh;
+  private readonly rightShinBatch: THREE.InstancedMesh;
+  private readonly rightFootBatch: THREE.InstancedMesh;
+
+  private readonly leftUpperArmBatch: THREE.InstancedMesh;
+  private readonly leftForearmBatch: THREE.InstancedMesh;
+  private readonly leftHandBatch: THREE.InstancedMesh;
+
+  private readonly rightUpperArmBatch: THREE.InstancedMesh;
+  private readonly rightForearmBatch: THREE.InstancedMesh;
+  private readonly rightHandBatch: THREE.InstancedMesh;
+
+  private readonly allBatches: THREE.InstancedMesh[];
+  private readonly tunicTintedBatches: THREE.InstancedMesh[];
 
   private readonly agents: VillagerAgent[] = [];
   private census: IslandLivingCensus = {
@@ -196,9 +226,13 @@ export class VillagerSystem {
     pointsOfInterest: [],
   };
 
-  private readonly rootMat = new THREE.Matrix4();
-  private readonly partLocalMat = new THREE.Matrix4();
-  private readonly outMat = new THREE.Matrix4();
+  // Pre-allocated forward-kinematics scratch matrices (zero per-frame heap allocations!)
+  private readonly pelvisMat = new THREE.Matrix4();
+  private readonly chestMat = new THREE.Matrix4();
+  private readonly jointMatA = new THREE.Matrix4();
+  private readonly jointMatB = new THREE.Matrix4();
+  private readonly jointMatC = new THREE.Matrix4();
+  private readonly localScratch = new THREE.Matrix4();
   private readonly posVec = new THREE.Vector3();
   private readonly scaleVec = new THREE.Vector3();
   private readonly euler = new THREE.Euler();
@@ -207,7 +241,7 @@ export class VillagerSystem {
   private agentCounter = 1;
 
   constructor(catalog: VoxelPrefabCatalog, sharedMaterial: THREE.Material) {
-    const makePartBatch = (geoKey: string): THREE.InstancedMesh => {
+    const makeBatch = (geoKey: string): THREE.InstancedMesh => {
       const geo = catalog.getGeometry(geoKey)!;
       const batch = new THREE.InstancedMesh(geo, sharedMaterial, MAX_ISLAND_VILLAGERS);
       batch.castShadow = true;
@@ -216,31 +250,62 @@ export class VillagerSystem {
       return batch;
     };
 
-    this.torsoBatch = makePartBatch('villager_torso');
-    this.headBatch = makePartBatch('villager_head');
-    this.leftLegBatch = makePartBatch('villager_leg');
-    this.rightLegBatch = makePartBatch('villager_leg');
-    this.leftArmBatch = makePartBatch('villager_arm');
-    this.rightArmBatch = makePartBatch('villager_arm');
+    this.pelvisBatch = makeBatch('villager_pelvis');
+    this.chestBatch = makeBatch('villager_chest');
+    this.headBatch = makeBatch('villager_head');
+
+    this.leftThighBatch = makeBatch('villager_thigh');
+    this.leftShinBatch = makeBatch('villager_shin');
+    this.leftFootBatch = makeBatch('villager_foot');
+
+    this.rightThighBatch = makeBatch('villager_thigh');
+    this.rightShinBatch = makeBatch('villager_shin');
+    this.rightFootBatch = makeBatch('villager_foot');
+
+    this.leftUpperArmBatch = makeBatch('villager_upper_arm');
+    this.leftForearmBatch = makeBatch('villager_forearm');
+    this.leftHandBatch = makeBatch('villager_hand');
+
+    this.rightUpperArmBatch = makeBatch('villager_upper_arm');
+    this.rightForearmBatch = makeBatch('villager_forearm');
+    this.rightHandBatch = makeBatch('villager_hand');
+
+    this.allBatches = [
+      this.pelvisBatch,
+      this.chestBatch,
+      this.headBatch,
+      this.leftThighBatch,
+      this.leftShinBatch,
+      this.leftFootBatch,
+      this.rightThighBatch,
+      this.rightShinBatch,
+      this.rightFootBatch,
+      this.leftUpperArmBatch,
+      this.leftForearmBatch,
+      this.leftHandBatch,
+      this.rightUpperArmBatch,
+      this.rightForearmBatch,
+      this.rightHandBatch,
+    ];
+
+    this.tunicTintedBatches = [
+      this.pelvisBatch,
+      this.chestBatch,
+      this.leftUpperArmBatch,
+      this.leftForearmBatch,
+      this.rightUpperArmBatch,
+      this.rightForearmBatch,
+    ];
 
     this.colorScratch.set('#ffffff');
-    for (let i = 0; i < MAX_ISLAND_VILLAGERS; i++) {
-      this.torsoBatch.setColorAt(i, this.colorScratch);
-      this.leftArmBatch.setColorAt(i, this.colorScratch);
-      this.rightArmBatch.setColorAt(i, this.colorScratch);
+    for (const batch of this.tunicTintedBatches) {
+      for (let i = 0; i < MAX_ISLAND_VILLAGERS; i++) {
+        batch.setColorAt(i, this.colorScratch);
+      }
+      if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
     }
-    if (this.torsoBatch.instanceColor) this.torsoBatch.instanceColor.needsUpdate = true;
-    if (this.leftArmBatch.instanceColor) this.leftArmBatch.instanceColor.needsUpdate = true;
-    if (this.rightArmBatch.instanceColor) this.rightArmBatch.instanceColor.needsUpdate = true;
 
-    this.group.add(
-      this.torsoBatch,
-      this.headBatch,
-      this.leftLegBatch,
-      this.rightLegBatch,
-      this.leftArmBatch,
-      this.rightArmBatch
-    );
+    this.group.add(...this.allBatches);
   }
 
   public getVillagerCount(): number {
@@ -323,6 +388,7 @@ export class VillagerSystem {
           pathIndex: 0,
           walkPhase: idx * 1.3,
           limbSwingBlend: 0,
+          postureBlend: 0,
           scaleVisibility: 1.0,
         });
       }
@@ -333,13 +399,13 @@ export class VillagerSystem {
 
     for (let i = 0; i < this.agents.length; i++) {
       this.colorScratch.set(this.agents[i].tunicColorHex);
-      this.torsoBatch.setColorAt(i, this.colorScratch);
-      this.leftArmBatch.setColorAt(i, this.colorScratch);
-      this.rightArmBatch.setColorAt(i, this.colorScratch);
+      for (const batch of this.tunicTintedBatches) {
+        batch.setColorAt(i, this.colorScratch);
+      }
     }
-    if (this.torsoBatch.instanceColor) this.torsoBatch.instanceColor.needsUpdate = true;
-    if (this.leftArmBatch.instanceColor) this.leftArmBatch.instanceColor.needsUpdate = true;
-    if (this.rightArmBatch.instanceColor) this.rightArmBatch.instanceColor.needsUpdate = true;
+    for (const batch of this.tunicTintedBatches) {
+      if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
+    }
 
     this.hideUnusedInstances(this.agents.length);
   }
@@ -348,22 +414,14 @@ export class VillagerSystem {
     this.posVec.set(0, -25, 0);
     this.quat.identity();
     this.scaleVec.setScalar(0.0001);
-    this.outMat.compose(this.posVec, this.quat, this.scaleVec);
+    this.localScratch.compose(this.posVec, this.quat, this.scaleVec);
 
-    const batches = [
-      this.torsoBatch,
-      this.headBatch,
-      this.leftLegBatch,
-      this.rightLegBatch,
-      this.leftArmBatch,
-      this.rightArmBatch,
-    ];
     for (let i = activeCount; i < MAX_ISLAND_VILLAGERS; i++) {
-      for (const b of batches) {
-        b.setMatrixAt(i, this.outMat);
+      for (const b of this.allBatches) {
+        b.setMatrixAt(i, this.localScratch);
       }
     }
-    for (const b of batches) {
+    for (const b of this.allBatches) {
       b.instanceMatrix.needsUpdate = true;
     }
   }
@@ -422,12 +480,12 @@ export class VillagerSystem {
     }
 
     ag.activity = 'interacting';
-    ag.timerSec = 3.0 + Math.random() * 3.0;
+    ag.timerSec = 3.5 + Math.random() * 3.5;
   }
 
-  private setChildMatrix(
-    batch: THREE.InstancedMesh,
-    index: number,
+  private deriveChildMatrix(
+    parent: THREE.Matrix4,
+    out: THREE.Matrix4,
     lx: number,
     ly: number,
     lz: number,
@@ -439,26 +497,24 @@ export class VillagerSystem {
     this.euler.set(rx, ry, rz, 'YXZ');
     this.quat.setFromEuler(this.euler);
     this.scaleVec.set(1, 1, 1);
-    this.partLocalMat.compose(this.posVec, this.quat, this.scaleVec);
-    this.outMat.multiplyMatrices(this.rootMat, this.partLocalMat);
-    batch.setMatrixAt(index, this.outMat);
+    this.localScratch.compose(this.posVec, this.quat, this.scaleVec);
+    out.multiplyMatrices(parent, this.localScratch);
   }
 
   public update(dt: number, elapsedSeconds: number, world: ChunkedWorld | null, timeOfDay: number): void {
     if (!world || this.agents.length === 0) return;
 
     const isEvening = timeOfDay >= 0.62 || timeOfDay <= 0.12;
-    const baseFigureScale = 1.32;
+    const baseFigureScale = 1.35;
 
     for (let i = 0; i < this.agents.length; i++) {
       const ag = this.agents[i];
-      let headYaw = 0;
-      let headPitch = 0;
       let chattingWithNeighbor = false;
 
       if (ag.activity === 'resting_indoors') {
         ag.scaleVisibility = Math.max(0.001, ag.scaleVisibility - dt * 2.8);
         ag.limbSwingBlend = Math.max(0, ag.limbSwingBlend - dt * 6);
+        ag.postureBlend = Math.max(0, ag.postureBlend - dt * 5);
         ag.timerSec -= dt;
         if (ag.timerSec <= 0) {
           ag.activity = 'interacting';
@@ -468,13 +524,14 @@ export class VillagerSystem {
         ag.scaleVisibility = Math.min(1.0, ag.scaleVisibility + dt * 2.8);
 
         if (ag.activity === 'walking') {
+          ag.postureBlend = Math.max(0, ag.postureBlend - dt * 5);
           if (ag.pathIndex >= ag.path.length) {
             if (ag.activityKind === 'home') {
               ag.activity = 'resting_indoors';
               ag.timerSec = 5.5 + Math.random() * 3.5;
             } else {
               ag.activity = 'interacting';
-              ag.timerSec = 4.0 + Math.random() * 4.5;
+              ag.timerSec = 4.2 + Math.random() * 4.5;
             }
           } else {
             const wp = ag.path[ag.pathIndex];
@@ -501,11 +558,12 @@ export class VillagerSystem {
               ag.targetYaw = Math.atan2(dx, dz);
             }
 
-            ag.walkPhase += dt * 9.6;
-            ag.limbSwingBlend = Math.min(1, ag.limbSwingBlend + dt * 8);
+            ag.walkPhase += dt * 8.8;
+            ag.limbSwingBlend = Math.min(1, ag.limbSwingBlend + dt * 7);
           }
         } else {
           ag.limbSwingBlend = Math.max(0, ag.limbSwingBlend - dt * 6);
+          ag.postureBlend = Math.min(1, ag.postureBlend + dt * 3.5);
           ag.timerSec -= dt;
 
           for (let j = 0; j < this.agents.length; j++) {
@@ -515,18 +573,12 @@ export class VillagerSystem {
             const odx = other.worldX - ag.worldX;
             const odz = other.worldZ - ag.worldZ;
             const od = Math.hypot(odx, odz);
-            if (od > 0.12 && od < 0.85) {
+            if (od > 0.12 && od < 0.88) {
               ag.targetYaw = Math.atan2(odx, odz);
               chattingWithNeighbor = true;
               break;
             }
           }
-
-          headYaw = Math.sin(elapsedSeconds * 1.5 + i * 1.9) * 0.28;
-          headPitch =
-            ag.activityKind === 'pier' || ag.activityKind === 'pond' || ag.activityKind === 'flora'
-              ? 0.14 + Math.sin(elapsedSeconds * 1.8 + i) * 0.05
-              : Math.sin(elapsedSeconds * 2.2 + i) * 0.06;
 
           if (ag.timerSec <= 0) {
             this.chooseNextDestination(ag, world, isEvening);
@@ -534,92 +586,219 @@ export class VillagerSystem {
         }
       }
 
-      // Smoothly turn yaw
+      // Smoothly rotate character heading
       let yawDiff = ag.targetYaw - ag.yaw;
       while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
       while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
       ag.yaw += yawDiff * Math.min(1, dt * 8.0);
 
-      const strideSin = Math.sin(ag.walkPhase);
-      const strideCos = Math.cos(ag.walkPhase);
-      const blend = ag.limbSwingBlend;
+      // -----------------------------------------------------------------------
+      // Biomechanical 15-Bone Forward Kinematics
+      // Sign convention (+Z forward, downward limb segments):
+      //   Leg/Arm rx < 0 => swings FORWARD (+Z); rx > 0 => swings BACKWARD (-Z)
+      //   Knee rx > 0    => bends knee backward; Elbow rx < 0 => bends elbow forward/up
+      //   Waist rx > 0   => bends torso FORWARD (+Z)
+      // -----------------------------------------------------------------------
+      const pL = ag.walkPhase;
+      const pR = ag.walkPhase + Math.PI;
+      const wBlend = ag.limbSwingBlend;
+      const iBlend = ag.postureBlend * (1 - wBlend);
 
-      // Natural double-step hip bounce during stride
-      const hipBounceY = Math.abs(strideCos) * 0.014 * blend;
-      const figScale = ag.scaleVisibility * baseFigureScale;
+      const sinL = Math.sin(pL);
+      const cosL = Math.cos(pL);
+      const sinR = Math.sin(pR);
+      const cosR = Math.cos(pR);
 
-      // Root character transform at ground contact point
-      this.posVec.set(ag.worldX, ag.worldY + hipBounceY * figScale, ag.worldZ);
-      this.euler.set(0, ag.yaw, 0, 'YXZ');
-      this.quat.setFromEuler(this.euler);
-      this.scaleVec.setScalar(figScale);
-      this.rootMat.compose(this.posVec, this.quat, this.scaleVec);
+      // 1. 3-Joint Leg Angles (Hip, Knee, Ankle)
+      // Forward swing happens when sin > 0 (hipRx < 0); swing-through peak clearance when cos > 0
+      let lHipRx = -sinL * 0.56 * wBlend;
+      let rHipRx = -sinR * 0.56 * wBlend;
 
-      // Hip elevation in local character space = 0.112 (matching leg length!)
-      const hipY = 0.112;
-      const torsoLeanX = 0.055 * blend;
-      const torsoTwistY = -strideSin * 0.09 * blend;
-      const breathBob = Math.sin(elapsedSeconds * 2.6 + i) * 0.003 * (1 - blend);
+      let lKneeRx = (Math.max(0, cosL) * 0.78 + Math.max(0, -sinL) * 0.08) * wBlend;
+      let rKneeRx = (Math.max(0, cosR) * 0.78 + Math.max(0, -sinR) * 0.08) * wBlend;
 
-      // 1. Torso
-      this.setChildMatrix(
-        this.torsoBatch,
-        i,
-        0,
-        hipY + breathBob,
-        0,
-        torsoLeanX,
-        torsoTwistY,
-        0
-      );
+      // Ankle dorsiflexion (-rx lifts toes during swing/heel-strike) & plantarflexion (+rx push-off)
+      let lAnkleRx = (-Math.max(0, cosL) * 0.28 + Math.max(0, -sinL) * 0.26) * wBlend;
+      let rAnkleRx = (-Math.max(0, cosR) * 0.28 + Math.max(0, -sinR) * 0.26) * wBlend;
 
-      // 2. Head (pivots cleanly at top of torso y = hipY + 0.114)
-      this.setChildMatrix(
-        this.headBatch,
-        i,
-        0,
-        hipY + 0.114 + breathBob,
-        0,
-        headPitch,
-        headYaw,
-        0
-      );
+      // 2. Waist 3D Bend & Counter-Rotation (PitchX, YawY, RollZ)
+      let pelvisYaw = sinL * 0.09 * wBlend;
+      let pelvisRoll = sinL * 0.045 * wBlend;
 
-      // 3 & 4. Articulated Left & Right Legs (swinging oppositely from hip joints)
-      const legSwing = strideSin * 0.64 * blend;
-      this.setChildMatrix(this.leftLegBatch, i, -0.019, hipY, 0, legSwing, 0, 0);
-      this.setChildMatrix(this.rightLegBatch, i, 0.019, hipY, 0, -legSwing, 0, 0);
+      let waistPitch = 0.065 * wBlend; // Slight natural walk lean
+      let waistYaw = -sinL * 0.17 * wBlend; // Counter-rotation of shoulders against hips!
+      let waistRoll = -sinL * 0.05 * wBlend; // Contrapposto lateral sway
 
-      // 5 & 6. Articulated Left & Right Arms (counter-swinging during walk + friendly wave when chatting!)
-      const shoulderY = hipY + 0.106 + breathBob;
-      const leftArmPitch = -legSwing * 0.82;
-      let rightArmPitch = legSwing * 0.82;
-      let rightArmRoll = -0.08;
+      // 3. 3-Joint Arm Angles (Shoulder, Elbow, Wrist)
+      // Left arm swings forward (-rx) when Right leg swings forward (sinR > 0 => -sinR < 0 => +sinL)
+      let lShoulderRx = sinL * 0.48 * wBlend;
+      let rShoulderRx = -sinL * 0.48 * wBlend;
+      let lShoulderRz = 0.08;
+      let rShoulderRz = -0.08;
 
-      if (chattingWithNeighbor && blend < 0.2) {
-        // Friendly articulated wave / conversational gesture!
-        rightArmPitch = -2.15 + Math.sin(elapsedSeconds * 6.8 + i) * 0.28;
-        rightArmRoll = -0.35 + Math.cos(elapsedSeconds * 6.8 + i) * 0.18;
+      // Elbows stay slightly relaxed (-0.22) and flex deeper (-0.64) on forward upswing!
+      let lElbowRx = -0.18 - Math.max(0, -lShoulderRx) * 0.85 * wBlend;
+      let rElbowRx = -0.18 - Math.max(0, -rShoulderRx) * 0.85 * wBlend;
+
+      // Wrists articulate with subtle secondary follow-through
+      let lWristRx = -cosL * 0.16 * wBlend;
+      let rWristRx = cosL * 0.16 * wBlend;
+      let lWristRz = 0;
+      let rWristRz = 0;
+
+      // 4. Neck / Head Angles
+      let neckPitch = Math.sin(elapsedSeconds * 2.0 + i) * 0.05;
+      let neckYaw = Math.sin(elapsedSeconds * 1.4 + i * 1.9) * 0.22 * (1 - wBlend * 0.7);
+      let neckRoll = 0;
+
+      // 5. Rich Contextual Waist & 3-Joint Limb Interaction Postures!
+      if (iBlend > 0.01) {
+        if (chattingWithNeighbor) {
+          // Friendly twist at waist + raised bent elbow + articulated wrist wave!
+          waistYaw += Math.sin(elapsedSeconds * 1.8 + i) * 0.18 * iBlend;
+          waistRoll += 0.06 * iBlend;
+          waistPitch += 0.04 * iBlend;
+          neckRoll = Math.sin(elapsedSeconds * 2.4 + i) * 0.08 * iBlend;
+          neckPitch = Math.sin(elapsedSeconds * 4.2 + i) * 0.09 * iBlend;
+
+          rShoulderRx += -1.35 * iBlend;
+          rShoulderRz += -0.22 * iBlend;
+          rElbowRx += -1.05 * iBlend;
+          rWristRz += Math.sin(elapsedSeconds * 8.2 + i) * 0.45 * iBlend;
+          rWristRx += Math.cos(elapsedSeconds * 8.2 + i) * 0.18 * iBlend;
+
+          // Left hand rests casually on hip
+          lShoulderRx += 0.18 * iBlend;
+          lShoulderRz += 0.34 * iBlend;
+          lElbowRx += -0.85 * iBlend;
+          lWristRz += -0.25 * iBlend;
+        } else if (ag.activityKind === 'flora') {
+          // Garden inspect: bend forward at the waist, crouch knees/hips/ankles, and reach hand out!
+          const crouch = 0.32 * iBlend;
+          lHipRx += -crouch;
+          rHipRx += -crouch;
+          lKneeRx += crouch * 1.85;
+          rKneeRx += crouch * 1.85;
+          lAnkleRx += -crouch * 0.85;
+          rAnkleRx += -crouch * 0.85;
+
+          waistPitch += (0.48 + Math.sin(elapsedSeconds * 2.1 + i) * 0.06) * iBlend;
+          waistYaw += Math.sin(elapsedSeconds * 1.3 + i) * 0.16 * iBlend;
+          neckPitch += -0.18 * iBlend;
+
+          rShoulderRx += -0.78 * iBlend;
+          rElbowRx += -0.62 * iBlend;
+          rWristRx += (-0.25 + Math.sin(elapsedSeconds * 4.5 + i) * 0.22) * iBlend;
+        } else if (ag.activityKind === 'pier' || ag.activityKind === 'pond') {
+          // Waterside lookout: lean slightly forward at the waist, rotate to scan horizon, shade eyes / rest hands
+          waistPitch += 0.22 * iBlend;
+          waistYaw += Math.sin(elapsedSeconds * 0.95 + i) * 0.26 * iBlend;
+          neckPitch += 0.12 * iBlend;
+
+          lShoulderRx += -0.95 * iBlend;
+          lShoulderRz += 0.18 * iBlend;
+          lElbowRx += -1.25 * iBlend;
+          lWristRx += 0.28 * iBlend;
+        } else {
+          // Relaxed breathing & gentle waist contrapposto look-around
+          waistYaw += Math.sin(elapsedSeconds * 1.1 + i * 1.7) * 0.16 * iBlend;
+          waistRoll += Math.cos(elapsedSeconds * 1.1 + i * 1.7) * 0.04 * iBlend;
+        }
       }
 
-      this.setChildMatrix(this.leftArmBatch, i, -0.048, shoulderY, 0, leftArmPitch, 0, 0.08);
-      this.setChildMatrix(this.rightArmBatch, i, 0.048, shoulderY, 0, rightArmPitch, 0, rightArmRoll);
+      // Exact Foot-to-Ground Contact Elevation so planted feet never float or sink!
+      const calcFootDrop = (hipRx: number, kneeRx: number): number => {
+        const shinWorldRx = hipRx + kneeRx;
+        return THIGH_LEN * Math.cos(hipRx) + SHIN_LEN * Math.cos(shinWorldRx) + FOOT_SOLE_H;
+      };
+      const maxLegReach = Math.max(calcFootDrop(lHipRx, lKneeRx), calcFootDrop(rHipRx, rKneeRx));
+      const figScale = ag.scaleVisibility * baseFigureScale;
+
+      // Pelvis root matrix
+      this.posVec.set(ag.worldX, ag.worldY + maxLegReach * figScale, ag.worldZ);
+      this.euler.set(0, ag.yaw + pelvisYaw, pelvisRoll, 'YXZ');
+      this.quat.setFromEuler(this.euler);
+      this.scaleVec.setScalar(figScale);
+      this.pelvisMat.compose(this.posVec, this.quat, this.scaleVec);
+      this.pelvisBatch.setMatrixAt(i, this.pelvisMat);
+
+      // Waist -> Chest matrix (3D waist bend & twist!)
+      const breath = Math.sin(elapsedSeconds * 2.5 + i) * 0.0025 * (1 - wBlend);
+      this.deriveChildMatrix(
+        this.pelvisMat,
+        this.chestMat,
+        0,
+        WAIST_Y + breath,
+        0,
+        waistPitch,
+        waistYaw,
+        waistRoll
+      );
+      this.chestBatch.setMatrixAt(i, this.chestMat);
+
+      // Neck -> Head matrix (rides on bent/rotated chest!)
+      this.deriveChildMatrix(this.chestMat, this.jointMatA, 0, NECK_Y, 0, neckPitch, neckYaw, neckRoll);
+      this.headBatch.setMatrixAt(i, this.jointMatA);
+
+      // Left Leg: Hip -> Knee -> Ankle
+      this.deriveChildMatrix(this.pelvisMat, this.jointMatA, -HIP_X, 0, 0, lHipRx, 0, 0.02);
+      this.leftThighBatch.setMatrixAt(i, this.jointMatA);
+      this.deriveChildMatrix(this.jointMatA, this.jointMatB, 0, -THIGH_LEN, 0, lKneeRx, 0, 0);
+      this.leftShinBatch.setMatrixAt(i, this.jointMatB);
+      this.deriveChildMatrix(this.jointMatB, this.jointMatC, 0, -SHIN_LEN, 0, lAnkleRx, 0, 0);
+      this.leftFootBatch.setMatrixAt(i, this.jointMatC);
+
+      // Right Leg: Hip -> Knee -> Ankle
+      this.deriveChildMatrix(this.pelvisMat, this.jointMatA, HIP_X, 0, 0, rHipRx, 0, -0.02);
+      this.rightThighBatch.setMatrixAt(i, this.jointMatA);
+      this.deriveChildMatrix(this.jointMatA, this.jointMatB, 0, -THIGH_LEN, 0, rKneeRx, 0, 0);
+      this.rightShinBatch.setMatrixAt(i, this.jointMatB);
+      this.deriveChildMatrix(this.jointMatB, this.jointMatC, 0, -SHIN_LEN, 0, rAnkleRx, 0, 0);
+      this.rightFootBatch.setMatrixAt(i, this.jointMatC);
+
+      // Left Arm: Shoulder -> Elbow -> Wrist (rides on bent/rotated chest!)
+      this.deriveChildMatrix(
+        this.chestMat,
+        this.jointMatA,
+        -SHOULDER_X,
+        SHOULDER_Y,
+        0,
+        lShoulderRx,
+        0,
+        lShoulderRz
+      );
+      this.leftUpperArmBatch.setMatrixAt(i, this.jointMatA);
+      this.deriveChildMatrix(this.jointMatA, this.jointMatB, 0, -UPPER_ARM_LEN, 0, lElbowRx, 0, 0);
+      this.leftForearmBatch.setMatrixAt(i, this.jointMatB);
+      this.deriveChildMatrix(this.jointMatB, this.jointMatC, 0, -FOREARM_LEN, 0, lWristRx, 0, lWristRz);
+      this.leftHandBatch.setMatrixAt(i, this.jointMatC);
+
+      // Right Arm: Shoulder -> Elbow -> Wrist (rides on bent/rotated chest!)
+      this.deriveChildMatrix(
+        this.chestMat,
+        this.jointMatA,
+        SHOULDER_X,
+        SHOULDER_Y,
+        0,
+        rShoulderRx,
+        0,
+        rShoulderRz
+      );
+      this.rightUpperArmBatch.setMatrixAt(i, this.jointMatA);
+      this.deriveChildMatrix(this.jointMatA, this.jointMatB, 0, -UPPER_ARM_LEN, 0, rElbowRx, 0, 0);
+      this.rightForearmBatch.setMatrixAt(i, this.jointMatB);
+      this.deriveChildMatrix(this.jointMatB, this.jointMatC, 0, -FOREARM_LEN, 0, rWristRx, 0, rWristRz);
+      this.rightHandBatch.setMatrixAt(i, this.jointMatC);
     }
 
-    this.torsoBatch.instanceMatrix.needsUpdate = true;
-    this.headBatch.instanceMatrix.needsUpdate = true;
-    this.leftLegBatch.instanceMatrix.needsUpdate = true;
-    this.rightLegBatch.instanceMatrix.needsUpdate = true;
-    this.leftArmBatch.instanceMatrix.needsUpdate = true;
-    this.rightArmBatch.instanceMatrix.needsUpdate = true;
+    for (const b of this.allBatches) {
+      b.instanceMatrix.needsUpdate = true;
+    }
   }
 
   public dispose(): void {
-    this.torsoBatch.dispose();
-    this.headBatch.dispose();
-    this.leftLegBatch.dispose();
-    this.rightLegBatch.dispose();
-    this.leftArmBatch.dispose();
-    this.rightArmBatch.dispose();
+    for (const b of this.allBatches) {
+      b.dispose();
+    }
   }
 }
