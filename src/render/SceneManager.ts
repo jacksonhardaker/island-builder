@@ -64,6 +64,7 @@ const LANTERN_HDR_RANGE = 4.5;
 const POINT_LIGHT_POOL_SIZE = 24;
 const HIGH_PIXEL_BUDGET = 4_500_000;
 const PERF_PIXEL_BUDGET = 1_950_000; // ~1.25-1.4 DPR on large iPad Retina for silky 60fps
+const BRUSH_RING_SEGMENTS = 56;
 
 export class SceneManager {
   public readonly renderer: THREE.WebGLRenderer;
@@ -86,6 +87,9 @@ export class SceneManager {
   private readonly lanternSourceYAccum = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
   private readonly lanternWeightAccum = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
   private readonly lanternHeightCache = new Uint8Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
+  private readonly smoothCursorRaw = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
+  private readonly smoothCursorTemp = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
+  private readonly smoothCursorGrid = new Float32Array(LANTERN_TEX_SIZE * LANTERN_TEX_SIZE);
   private readonly lanternTexture: THREE.DataTexture;
   private readonly sharedShaderUniforms = {
     uTime: { value: 0 },
@@ -119,6 +123,9 @@ export class SceneManager {
   private readonly skyDomeMaterial: THREE.ShaderMaterial;
   private readonly brushCursorGroup = new THREE.Group();
   private readonly brushRingMesh: THREE.Mesh;
+  private readonly brushRingPositions = new Float32Array((BRUSH_RING_SEGMENTS + 1) * 2 * 3);
+  private lastCursorWorldPos: { x: number; z: number } | null = null;
+  private pendingWorldSync: ChunkedWorld | null = null;
   private ghostPreviewMesh: THREE.Mesh | null = null;
   private ghostPrefabId = '';
 
@@ -267,16 +274,26 @@ export class SceneManager {
       this.pointLightPool.push(pl);
     }
 
-    const ringGeo = new THREE.RingGeometry(0.92, 1.0, 36);
-    ringGeo.rotateX(-Math.PI / 2);
+    const ringGeo = new THREE.BufferGeometry();
+    ringGeo.setAttribute('position', new THREE.BufferAttribute(this.brushRingPositions, 3));
+    const ringIndices: number[] = [];
+    for (let s = 0; s < BRUSH_RING_SEGMENTS; s++) {
+      const i0 = s * 2;
+      const i1 = i0 + 1;
+      const i2 = i0 + 2;
+      const i3 = i0 + 3;
+      ringIndices.push(i0, i2, i1, i1, i2, i3);
+    }
+    ringGeo.setIndex(ringIndices);
     const ringMat = new THREE.MeshBasicMaterial({
       color: '#fff7d6',
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
       side: THREE.DoubleSide,
       depthTest: false,
     });
     this.brushRingMesh = new THREE.Mesh(ringGeo, ringMat);
+    this.brushRingMesh.frustumCulled = false;
     this.brushRingMesh.renderOrder = 10;
     this.brushCursorGroup.add(this.brushRingMesh);
     this.brushCursorGroup.visible = false;
@@ -569,24 +586,91 @@ export class SceneManager {
     }
   }
 
-  private sampleSmoothSurfaceY(world: ChunkedWorld, worldX: number, worldZ: number): number {
-    const gx = worldX / BLOCK_WORLD_SIZE - 0.5;
-    const gz = worldZ / BLOCK_WORLD_SIZE - 0.5;
-    const x0 = Math.floor(gx);
-    const z0 = Math.floor(gz);
-    const fx = gx - x0;
-    const fz = gz - z0;
+  private bakeSmoothCursorHeightfield(world: ChunkedWorld): void {
+    const seaY = waterStepsToWorldY(SEA_LEVEL_STEPS);
+    this.smoothCursorRaw.fill(seaY);
 
-    const cellY = (cx: number, cz: number): number => {
-      const h = world.getHeight(cx, cz);
-      const w = world.getWaterLevel(cx, cz);
-      return Math.max(stepsToWorldY(h), w > h ? waterStepsToWorldY(w) : 0);
-    };
+    for (const chunk of world.getAllChunks()) {
+      const baseTx = chunk.cx * CHUNK_SIZE + HALF_LANTERN_CELLS;
+      const baseTz = chunk.cz * CHUNK_SIZE + HALF_LANTERN_CELLS;
+      if (
+        baseTx + CHUNK_SIZE <= 0 ||
+        baseTx >= LANTERN_TEX_SIZE ||
+        baseTz + CHUNK_SIZE <= 0 ||
+        baseTz >= LANTERN_TEX_SIZE
+      ) {
+        continue;
+      }
+      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+        const tz = baseTz + lz;
+        if (tz < 0 || tz >= LANTERN_TEX_SIZE) continue;
+        const dstRow = tz * LANTERN_TEX_SIZE;
+        const srcRow = lz * CHUNK_SIZE;
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          const tx = baseTx + lx;
+          if (tx < 0 || tx >= LANTERN_TEX_SIZE) continue;
+          const h = chunk.heights[srcRow + lx];
+          const w = chunk.waterLevels[srcRow + lx];
+          const surfY = w > h ? waterStepsToWorldY(w) : h > 0 ? stepsToWorldY(h) : seaY;
+          this.smoothCursorRaw[dstRow + tx] = Math.max(seaY, surfY);
+        }
+      }
+    }
 
-    const y00 = cellY(x0, z0);
-    const y10 = cellY(x0 + 1, z0);
-    const y01 = cellY(x0, z0 + 1);
-    const y11 = cellY(x0 + 1, z0 + 1);
+    // Separable [1, 4, 6, 4, 1] / 16 Gaussian smooth so cursor surface has zero 0.25u staircase facets!
+    for (let z = 0; z < LANTERN_TEX_SIZE; z++) {
+      const row = z * LANTERN_TEX_SIZE;
+      for (let x = 0; x < LANTERN_TEX_SIZE; x++) {
+        const xm2 = Math.max(0, x - 2);
+        const xm1 = Math.max(0, x - 1);
+        const xp1 = Math.min(LANTERN_TEX_SIZE - 1, x + 1);
+        const xp2 = Math.min(LANTERN_TEX_SIZE - 1, x + 2);
+        this.smoothCursorTemp[row + x] =
+          (this.smoothCursorRaw[row + xm2] +
+            4 * this.smoothCursorRaw[row + xm1] +
+            6 * this.smoothCursorRaw[row + x] +
+            4 * this.smoothCursorRaw[row + xp1] +
+            this.smoothCursorRaw[row + xp2]) *
+          0.0625;
+      }
+    }
+
+    for (let z = 0; z < LANTERN_TEX_SIZE; z++) {
+      const zm2 = Math.max(0, z - 2) * LANTERN_TEX_SIZE;
+      const zm1 = Math.max(0, z - 1) * LANTERN_TEX_SIZE;
+      const z0 = z * LANTERN_TEX_SIZE;
+      const zp1 = Math.min(LANTERN_TEX_SIZE - 1, z + 1) * LANTERN_TEX_SIZE;
+      const zp2 = Math.min(LANTERN_TEX_SIZE - 1, z + 2) * LANTERN_TEX_SIZE;
+      for (let x = 0; x < LANTERN_TEX_SIZE; x++) {
+        this.smoothCursorGrid[z0 + x] =
+          (this.smoothCursorTemp[zm2 + x] +
+            4 * this.smoothCursorTemp[zm1 + x] +
+            6 * this.smoothCursorTemp[z0 + x] +
+            4 * this.smoothCursorTemp[zp1 + x] +
+            this.smoothCursorTemp[zp2 + x]) *
+          0.0625;
+      }
+    }
+  }
+
+  private sampleMacroSmoothSurfaceY(worldX: number, worldZ: number): number {
+    const gx = worldX / BLOCK_WORLD_SIZE + HALF_LANTERN_CELLS - 0.5;
+    const gz = worldZ / BLOCK_WORLD_SIZE + HALF_LANTERN_CELLS - 0.5;
+    const x0 = Math.max(0, Math.min(LANTERN_TEX_SIZE - 2, Math.floor(gx)));
+    const z0 = Math.max(0, Math.min(LANTERN_TEX_SIZE - 2, Math.floor(gz)));
+    const rawFx = Math.max(0, Math.min(1, gx - x0));
+    const rawFz = Math.max(0, Math.min(1, gz - z0));
+
+    // C1-continuous smoothstep interpolation eliminates cell-edge slope kinks
+    const fx = rawFx * rawFx * (3 - 2 * rawFx);
+    const fz = rawFz * rawFz * (3 - 2 * rawFz);
+
+    const r0 = z0 * LANTERN_TEX_SIZE;
+    const r1 = (z0 + 1) * LANTERN_TEX_SIZE;
+    const y00 = this.smoothCursorGrid[r0 + x0];
+    const y10 = this.smoothCursorGrid[r0 + x0 + 1];
+    const y01 = this.smoothCursorGrid[r1 + x0];
+    const y11 = this.smoothCursorGrid[r1 + x0 + 1];
 
     const y0 = y00 + (y10 - y00) * fx;
     const y1 = y01 + (y11 - y01) * fx;
@@ -595,8 +679,7 @@ export class SceneManager {
 
   public setBrushCursor(wx: number | null, wz: number | null, world: ChunkedWorld, radiusCells: number): void {
     if (wx === null || wz === null) {
-      this.clearPlacementPreview();
-      this.brushCursorGroup.visible = false;
+      this.setBrushCursorWorld(null, null, world, radiusCells);
       return;
     }
     this.setBrushCursorWorld(
@@ -615,22 +698,61 @@ export class SceneManager {
   ): void {
     this.clearPlacementPreview();
     if (worldX === null || worldZ === null) {
+      this.lastCursorWorldPos = null;
       this.brushCursorGroup.visible = false;
       return;
     }
     const wx = worldToCellCoord(worldX);
     const wz = worldToCellCoord(worldZ);
     if (!world.isWithinPlayableBounds(wx, wz)) {
+      this.lastCursorWorldPos = null;
       this.brushCursorGroup.visible = false;
       return;
     }
 
-    const surfaceY = this.sampleSmoothSurfaceY(world, worldX, worldZ);
-    this.brushCursorGroup.position.set(worldX, surfaceY + 0.06, worldZ);
+    this.lastCursorWorldPos = { x: worldX, z: worldZ };
+    const outerR = Math.max(0.2, (radiusCells + 0.5) * BLOCK_WORLD_SIZE);
+    const bandWidth = Math.min(0.09, Math.max(0.055, outerR * 0.045));
+    const innerR = Math.max(0.05, outerR - bandWidth);
 
-    const worldRadius = Math.max(0.2, (radiusCells + 0.5) * BLOCK_WORLD_SIZE);
-    this.brushRingMesh.scale.set(worldRadius, 1, worldRadius);
+    // Conform the 56-segment ribbon gently onto the macro-smoothed terrain so Large circles never heave or lag!
+    const posArr = this.brushRingPositions;
+    for (let s = 0; s <= BRUSH_RING_SEGMENTS; s++) {
+      const a = (s / BRUSH_RING_SEGMENTS) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+
+      const ix = worldX + ca * innerR;
+      const iz = worldZ + sa * innerR;
+      const iy = this.sampleMacroSmoothSurfaceY(ix, iz) + 0.05;
+
+      const ox = worldX + ca * outerR;
+      const oz = worldZ + sa * outerR;
+      const oy = this.sampleMacroSmoothSurfaceY(ox, oz) + 0.05;
+
+      const base = s * 6;
+      posArr[base] = ix;
+      posArr[base + 1] = iy;
+      posArr[base + 2] = iz;
+      posArr[base + 3] = ox;
+      posArr[base + 4] = oy;
+      posArr[base + 5] = oz;
+    }
+
+    const attr = this.brushRingMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    attr.needsUpdate = true;
+    this.brushCursorGroup.position.set(0, 0, 0);
     this.brushCursorGroup.visible = true;
+  }
+
+  public refreshCursorRadius(world: ChunkedWorld, radiusCells: number): void {
+    if (this.brushCursorGroup.visible && this.lastCursorWorldPos) {
+      this.setBrushCursorWorld(this.lastCursorWorldPos.x, this.lastCursorWorldPos.z, world, radiusCells);
+    }
+  }
+
+  public scheduleWorldSync(world: ChunkedWorld): void {
+    this.pendingWorldSync = world;
   }
 
   public setPlacementPreview(
@@ -848,9 +970,13 @@ export class SceneManager {
     this.rebuildInstancedProps(world);
     this.refreshLightsForQualityAndView(true);
     this.waterSystem.syncFromWorld(world);
+    this.bakeSmoothCursorHeightfield(world);
     this.villagerSystem.syncFromWorld(world, !this.isArchipelagoMode());
     this.renderer.shadowMap.needsUpdate = true;
     this.lastSyncedWorldVersion = world.versionCounter;
+    if (this.pendingWorldSync === world) {
+      this.pendingWorldSync = null;
+    }
   }
 
   private rebuildInstancedProps(world: ChunkedWorld): void {
@@ -1314,48 +1440,73 @@ export class SceneManager {
 
     const seaY = waterStepsToWorldY(SEA_LEVEL_STEPS);
     const tMax = dir.y < 0 ? Math.min(180, (0 - rayOrigin.y) / dir.y) : 180;
-    const stepSize = 0.16;
 
-    for (let t = Math.max(0, tStart); t <= tMax; t += stepSize) {
-      const px = rayOrigin.x + dir.x * t;
-      const py = rayOrigin.y + dir.y * t;
-      const pz = rayOrigin.z + dir.z * t;
+    // Continuous C1 smooth heightfield raycast for sculpt/paint brushes (zero grid quantization!)
+    if (!includeModularTops) {
+      const stepSize = 0.08;
+      let prevT = Math.max(0, tStart);
+      for (let t = prevT; t <= tMax; t += stepSize) {
+        const px = rayOrigin.x + dir.x * t;
+        const py = rayOrigin.y + dir.y * t;
+        const pz = rayOrigin.z + dir.z * t;
+        const wx = worldToCellCoord(px);
+        const wz = worldToCellCoord(pz);
+        if (!world.isWithinPlayableBounds(wx, wz)) {
+          prevT = t;
+          continue;
+        }
 
-      const wx = worldToCellCoord(px);
-      const wz = worldToCellCoord(pz);
-      if (!world.isWithinPlayableBounds(wx, wz)) continue;
-
-      const surfY = this.samplePickSurfaceY(world, wx, wz, includeModularTops);
-      if (surfY > -100 && py <= surfY) {
-        // Bisect along [t - stepSize, t] against continuous smooth surface height so cursor glides smoothly!
-        let lo = Math.max(0, t - stepSize);
-        let hi = t;
-        for (let iter = 0; iter < 5; iter++) {
-          const mid = (lo + hi) * 0.5;
-          const mx = rayOrigin.x + dir.x * mid;
-          const my = rayOrigin.y + dir.y * mid;
-          const mz = rayOrigin.z + dir.z * mid;
-          const mwx = worldToCellCoord(mx);
-          const mwz = worldToCellCoord(mz);
-          const mSurf = includeModularTops
-            ? this.samplePickSurfaceY(world, mwx, mwz, true)
-            : this.sampleSmoothSurfaceY(world, mx, mz);
-          if (my <= mSurf) {
-            hi = mid;
-          } else {
-            lo = mid;
+        const surfY = this.sampleMacroSmoothSurfaceY(px, pz);
+        if (py <= surfY) {
+          let lo = prevT;
+          let hi = t;
+          for (let iter = 0; iter < 8; iter++) {
+            const mid = (lo + hi) * 0.5;
+            const mx = rayOrigin.x + dir.x * mid;
+            const my = rayOrigin.y + dir.y * mid;
+            const mz = rayOrigin.z + dir.z * mid;
+            if (my <= this.sampleMacroSmoothSurfaceY(mx, mz)) {
+              hi = mid;
+            } else {
+              lo = mid;
+            }
+          }
+          const hitT = (lo + hi) * 0.5;
+          const hx = rayOrigin.x + dir.x * hitT;
+          const hy = rayOrigin.y + dir.y * hitT;
+          const hz = rayOrigin.z + dir.z * hitT;
+          const hwx = worldToCellCoord(hx);
+          const hwz = worldToCellCoord(hz);
+          if (world.isWithinPlayableBounds(hwx, hwz)) {
+            return { worldX: hx, worldY: hy, worldZ: hz, wx: hwx, wz: hwz };
           }
         }
-        const hitT = (lo + hi) * 0.5;
-        const hx = rayOrigin.x + dir.x * hitT;
-        const hy = rayOrigin.y + dir.y * hitT;
-        const hz = rayOrigin.z + dir.z * hitT;
-        const hwx = worldToCellCoord(hx);
-        const hwz = worldToCellCoord(hz);
-        if (world.isWithinPlayableBounds(hwx, hwz)) {
-          return { worldX: hx, worldY: hy, worldZ: hz, wx: hwx, wz: hwz };
+        prevT = t;
+      }
+    } else {
+      const stepSize = 0.14;
+      for (let t = Math.max(0, tStart); t <= tMax; t += stepSize) {
+        const px = rayOrigin.x + dir.x * t;
+        const py = rayOrigin.y + dir.y * t;
+        const pz = rayOrigin.z + dir.z * t;
+
+        const wx = worldToCellCoord(px);
+        const wz = worldToCellCoord(pz);
+        if (!world.isWithinPlayableBounds(wx, wz)) continue;
+
+        const surfY = this.samplePickSurfaceY(world, wx, wz, true);
+        if (surfY > -100 && py <= surfY) {
+          const tMid = Math.max(0, t - stepSize * 0.5);
+          const mx = rayOrigin.x + dir.x * tMid;
+          const my = rayOrigin.y + dir.y * tMid;
+          const mz = rayOrigin.z + dir.z * tMid;
+          const mwx = worldToCellCoord(mx);
+          const mwz = worldToCellCoord(mz);
+          if (world.isWithinPlayableBounds(mwx, mwz) && my <= this.samplePickSurfaceY(world, mwx, mwz, true)) {
+            return { worldX: mx, worldY: my, worldZ: mz, wx: mwx, wz: mwz };
+          }
+          return { worldX: px, worldY: py, worldZ: pz, wx, wz };
         }
-        return { worldX: px, worldY: py, worldZ: pz, wx, wz };
       }
     }
 
@@ -1399,6 +1550,12 @@ export class SceneManager {
     const rawDtSec = elapsedSeconds - this.lastFrameTime;
     const dt = Math.min(0.1, Math.max(0.001, rawDtSec));
     this.lastFrameTime = elapsedSeconds;
+
+    if (this.pendingWorldSync) {
+      const targetWorld = this.pendingWorldSync;
+      this.pendingWorldSync = null;
+      this.syncWorld(targetWorld);
+    }
 
     if (this.cameraArrivalTween) {
       this.cameraArrivalTween.elapsed += dt;

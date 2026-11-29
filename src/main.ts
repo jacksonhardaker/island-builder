@@ -209,6 +209,7 @@ async function bootstrap(): Promise<void> {
     },
     onSelectRadius: (radius) => {
       gestures.brushRadius = radius;
+      sceneManager.refreshCursorRadius(world, radius);
     },
     onRotatePlacement: () => gestures.rotatePlacementClockwise(),
     onToggleSandbox: () => {

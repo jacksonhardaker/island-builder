@@ -355,6 +355,7 @@ export class GestureController {
         }
 
         if (this.activeBrushSession) {
+          this.sceneManager.syncWorld(this.world);
           const cmd = this.activeBrushSession.recorder.finalize();
           this.history.push(cmd);
           this.activeBrushSession = null;
@@ -463,15 +464,19 @@ export class GestureController {
 
     // Apply grid edit at the cell calculated from the smooth circle's continuous world center
     const changed = this.activeBrushSession.applyAt(hit.wx, hit.wz, forceStamp);
-    this.sceneManager.setBrushCursorWorld(hit.worldX, hit.worldZ, this.world, this.brushRadius);
-
     if (changed) {
-      this.sceneManager.syncWorld(this.world);
+      if (forceStamp) {
+        this.sceneManager.syncWorld(this.world);
+      } else {
+        // Coalesce heavy mesh/water rebuilds to once per animation frame so high-rate mouse drags never trail!
+        this.sceneManager.scheduleWorldSync(this.world);
+      }
       const h = this.world.getHeight(hit.wx, hit.wz);
       const soundKind =
         this.activeTool === 'pond' ? 'water' : this.activeTool === 'smooth' ? 'smooth' : 'land';
       this.audio.playSculptNote(h, soundKind);
     }
+    this.sceneManager.setBrushCursorWorld(hit.worldX, hit.worldZ, this.world, this.brushRadius);
   }
 
   private captureTwoFingerBaseline(): void {
