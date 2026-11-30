@@ -1,5 +1,12 @@
 import { BLOCK_WORLD_SIZE } from './types';
 
+export interface ArchipelagoIslandInput {
+  slotId: string;
+  name: string;
+  /** Measured bounding radius of the island's dry land + shoal rim in source voxel cells */
+  radiusCells?: number;
+}
+
 export interface ArchipelagoIslandPlacement {
   slotId: string;
   name: string;
@@ -9,6 +16,7 @@ export interface ArchipelagoIslandPlacement {
   cellOffsetX: number;
   cellOffsetZ: number;
   hitRadiusWorld: number;
+  footprintRadiusWorld: number;
 }
 
 export interface ArchipelagoLayoutResult {
@@ -31,31 +39,60 @@ function hashString01(str: string, salt = 0): number {
   return (h >>> 0) / 4294967295;
 }
 
+const DEFAULT_ISLAND_RADIUS_CELLS = 38;
+
 /**
  * Computes an organic, non-grid volcanic/coral archipelago layout for N saved islands,
- * keeping all miniature islands comfortably inside SmoothWaterSystem's [-32, +32] coastal swell field.
+ * adapting downsample scale & pairwise sea-channel separation to each island's actual size
+ * so even very large sculpted islands never collide and stay inside SmoothWaterSystem's [-30, +30] swell field.
  */
 export function computeArchipelagoLayout(
-  islands: ReadonlyArray<{ slotId: string; name: string }>,
+  islands: ReadonlyArray<ArchipelagoIslandInput>,
   viewportAspect = 1.4
 ): ArchipelagoLayoutResult {
   const n = islands.length;
-  const downsampleFactor = n <= 9 ? 4 : n <= 15 ? 5 : 6;
-  const islandRadiusWorld = 15.5 / downsampleFactor; // ~3.88u for 4x downsample
-  const minSeparation = islandRadiusWorld * 2.38; // ~9.2u center-to-center sea channel
+  const rawRadiiCells = islands.map((isl) => Math.max(16, isl.radiusCells ?? DEFAULT_ISLAND_RADIUS_CELLS));
+
+  // Pick a downsample factor k that fits all N islands (even giant ones) comfortably inside the coastal swell basin
+  let downsampleFactor = n <= 9 ? 4 : n <= 15 ? 5 : 6;
+  const seaChannelWorld = Math.max(1.9, 2.75 - n * 0.05);
+  const maxBasinRadius = 26.5;
+
+  while (downsampleFactor < 10) {
+    let packedArea = 0;
+    let maxSingleR = 0;
+    for (const rc of rawRadiiCells) {
+      const rWorld = Math.max(1.8, (rc * BLOCK_WORLD_SIZE) / downsampleFactor);
+      if (rWorld > maxSingleR) maxSingleR = rWorld;
+      const effR = rWorld + seaChannelWorld * 0.55;
+      packedArea += Math.PI * effR * effR;
+    }
+    const basinAreaLimit = Math.PI * maxBasinRadius * maxBasinRadius * 0.52;
+    const fitsPairs = n <= 1 || maxSingleR * 2 + seaChannelWorld <= maxBasinRadius * 1.65;
+    if (packedArea <= basinAreaLimit && fitsPairs && maxSingleR <= 7.2) {
+      break;
+    }
+    downsampleFactor++;
+  }
+
+  const islandRadiiWorld = rawRadiiCells.map((rc) => Math.max(1.8, (rc * BLOCK_WORLD_SIZE) / downsampleFactor));
+  const avgRadius =
+    n > 0 ? islandRadiiWorld.reduce((acc, r) => acc + r, 0) / n : 3.2;
+  const typicalSep = avgRadius * 2 + seaChannelWorld;
 
   const pts: Array<{ x: number; z: number }> = [];
 
   if (n === 1) {
     pts.push({ x: 0, z: 0 });
   } else if (n === 2) {
+    const req = islandRadiiWorld[0] + islandRadiiWorld[1] + seaChannelWorld * 1.15;
     const j0 = (hashString01(islands[0].slotId, 1) - 0.5) * 0.9;
     const j1 = (hashString01(islands[1].slotId, 2) - 0.5) * 0.9;
-    pts.push({ x: -minSeparation * 0.52, z: -minSeparation * 0.2 + j0 });
-    pts.push({ x: minSeparation * 0.52, z: minSeparation * 0.2 + j1 });
+    pts.push({ x: -req * 0.52, z: -req * 0.18 + j0 });
+    pts.push({ x: req * 0.52, z: req * 0.18 + j1 });
   } else if (n === 3) {
     // Organic curved island arc (crescent chain, never a rigid row/grid)
-    const r = minSeparation * 0.64;
+    const r = typicalSep * 0.66;
     const baseAngles = [-2.35, -0.72, 1.05];
     for (let i = 0; i < 3; i++) {
       const jitterA = (hashString01(islands[i].slotId, 11) - 0.5) * 0.28;
@@ -67,9 +104,9 @@ export function computeArchipelagoLayout(
       });
     }
   } else {
-    // Golden-angle phyllotaxis spiral + natural current drift + pairwise channel relaxation
+    // Golden-angle phyllotaxis spiral + natural current drift + pairwise radius-aware relaxation
     const goldenAngle = Math.PI * (3 - Math.sqrt(5)); // ~2.399963 rad
-    const spiralStep = minSeparation * 0.68;
+    const spiralStep = typicalSep * 0.72;
 
     for (let i = 0; i < n; i++) {
       const jitterAngle = (hashString01(islands[i].slotId, 37) - 0.5) * 0.42;
@@ -81,37 +118,46 @@ export function computeArchipelagoLayout(
         z: Math.sin(angle) * rad * 0.88,
       });
     }
+  }
 
-    // Spring-repulsion relaxation so no two islands ever collide or line up artificially
-    const maxBound = 24.0;
-    for (let iter = 0; iter < 16; iter++) {
+  // Pairwise radius-aware spring repulsion for ALL n >= 2 so neighboring islands NEVER collide!
+  if (n >= 2) {
+    for (let iter = 0; iter < 36; iter++) {
+      let movedAny = false;
       for (let i = 0; i < n; i++) {
         for (let j = i + 1; j < n; j++) {
+          const reqDist = islandRadiiWorld[i] + islandRadiiWorld[j] + seaChannelWorld;
           const dx = pts[j].x - pts[i].x;
           const dz = pts[j].z - pts[i].z;
           const dist = Math.hypot(dx, dz);
-          if (dist < minSeparation) {
-            const push = (minSeparation - Math.max(0.01, dist)) * 0.52;
-            const nx = dist > 0.01 ? dx / dist : Math.cos(i + j);
-            const nz = dist > 0.01 ? dz / dist : Math.sin(i + j);
+          if (dist < reqDist) {
+            const push = (reqDist - Math.max(0.01, dist)) * 0.54;
+            const nx = dist > 0.01 ? dx / dist : Math.cos(i * 1.7 + j * 2.3);
+            const nz = dist > 0.01 ? dz / dist : Math.sin(i * 1.7 + j * 2.3);
             pts[i].x -= nx * push;
             pts[i].z -= nz * push;
             pts[j].x += nx * push;
             pts[j].z += nz * push;
+            movedAny = true;
           }
         }
       }
-      // Gentle pull toward center & stay inside [-24, +24] coastal swell bounds
-      for (let i = 0; i < n; i++) {
-        pts[i].x *= 0.985;
-        pts[i].z *= 0.985;
-        const r = Math.hypot(pts[i].x, pts[i].z);
-        if (r > maxBound) {
-          const scale = maxBound / r;
-          pts[i].x *= scale;
-          pts[i].z *= scale;
+
+      // Gentle pull toward center only during early iterations so final iterations enforce strict non-overlap
+      if (iter < 22) {
+        for (let i = 0; i < n; i++) {
+          pts[i].x *= 0.988;
+          pts[i].z *= 0.988;
+          const maxCenterR = Math.max(4, maxBasinRadius - islandRadiiWorld[i]);
+          const r = Math.hypot(pts[i].x, pts[i].z);
+          if (r > maxCenterR) {
+            const scale = maxCenterR / r;
+            pts[i].x *= scale;
+            pts[i].z *= scale;
+          }
         }
       }
+      if (!movedAny && iter >= 22) break;
     }
   }
 
@@ -131,15 +177,16 @@ export function computeArchipelagoLayout(
     }
   }
 
-  let maxSpanRadius = islandRadiusWorld + 1.5;
+  let maxSpanRadius = avgRadius + 1.5;
   const placements: ArchipelagoIslandPlacement[] = islands.map((isl, idx) => {
     const p = pts[idx] ?? { x: 0, z: 0 };
     const cellOffsetX = Math.round(p.x / BLOCK_WORLD_SIZE);
     const cellOffsetZ = Math.round(p.z / BLOCK_WORLD_SIZE);
     const snappedWorldX = cellOffsetX * BLOCK_WORLD_SIZE;
     const snappedWorldZ = cellOffsetZ * BLOCK_WORLD_SIZE;
+    const rWorld = islandRadiiWorld[idx];
 
-    const outer = Math.hypot(snappedWorldX, snappedWorldZ) + islandRadiusWorld + 1.2;
+    const outer = Math.hypot(snappedWorldX, snappedWorldZ) + rWorld + 1.2;
     if (outer > maxSpanRadius) {
       maxSpanRadius = outer;
     }
@@ -152,14 +199,15 @@ export function computeArchipelagoLayout(
       worldZ: snappedWorldZ,
       cellOffsetX,
       cellOffsetZ,
-      hitRadiusWorld: islandRadiusWorld * 1.08,
+      hitRadiusWorld: Math.max(2.0, rWorld * 1.08),
+      footprintRadiusWorld: rWorld,
     };
   });
 
   // Compute locked angled camera distance so every island fits comfortably in both portrait & landscape
   const aspectFactor = viewportAspect < 1 ? 1 / Math.max(0.52, viewportAspect * 0.92) : 1.0;
   const baseDistance = Math.max(19.5, maxSpanRadius * 2.15 * aspectFactor);
-  const cameraDistance = Math.min(62, baseDistance);
+  const cameraDistance = Math.min(64, baseDistance);
 
   return {
     placements,

@@ -74,4 +74,45 @@ describe('Phase 1 — Archipelago Organic Layout, Miniature Builder & Dynamic Sa
     await store.deleteIsland(second.slotId);
     expect(await store.loadSlot(second.slotId)).toBeNull();
   });
+
+  it('prevents neighboring collisions even when multiple saved islands are very large or off-center', () => {
+    const bigIslands = [];
+    for (let i = 0; i < 5; i++) {
+      const rec = IslandSaveStore.createNewIslandRecord(
+        bigIslands,
+        { highestUnlockedTier: 3, sandboxMode: true },
+        500 + i * 17,
+        `Giant Isle ${i + 1}`
+      );
+      const w = ChunkedWorld.fromJSON(rec.world);
+      // Fill a huge 104x104 landmass (radius ~52 cells, shifted slightly off-center)
+      const shiftX = i % 2 === 0 ? 6 : -6;
+      for (let z = -48; z <= 48; z++) {
+        for (let x = -48; x <= 48; x++) {
+          if (Math.hypot(x, z) <= 50) {
+            w.setCell(x + shiftX, z, {
+              height: 12,
+              waterLevel: 0,
+              material: 1,
+            });
+          }
+        }
+      }
+      rec.world = w.toJSON();
+      bigIslands.push(rec);
+    }
+
+    const built = buildArchipelagoScene(bigIslands, 1.4);
+    expect(built.markers).toHaveLength(5);
+
+    // Every pair of giant islands must maintain strict non-overlapping separation!
+    for (let i = 0; i < built.markers.length; i++) {
+      const a = built.markers[i];
+      for (let j = i + 1; j < built.markers.length; j++) {
+        const b = built.markers[j];
+        const dist = Math.hypot(b.worldX - a.worldX, b.worldZ - a.worldZ);
+        expect(dist).toBeGreaterThan(a.footprintRadiusWorld + b.footprintRadiusWorld + 1.5);
+      }
+    }
+  });
 });

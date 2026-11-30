@@ -36,6 +36,60 @@ function entityPriority(prefabId: string): number {
   return 15;
 }
 
+interface MeasuredIslandSource {
+  rec: SavedIslandRecord;
+  src: ChunkedWorld;
+  centerX: number;
+  centerZ: number;
+  radiusCells: number;
+}
+
+function measureIslandFootprint(rec: SavedIslandRecord): MeasuredIslandSource {
+  const src = ChunkedWorld.fromJSON(rec.world);
+  const half = src.playableHalfExtent;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+
+  // Coarse 2-cell scan finds exact landmass bounds quickly
+  for (let wz = -half; wz <= half; wz += 2) {
+    for (let wx = -half; wx <= half; wx += 2) {
+      const h = src.getHeight(wx, wz);
+      const w = src.getWaterLevel(wx, wz);
+      if (h >= SEA_LEVEL_STEPS || (w > SEA_LEVEL_STEPS && w > h)) {
+        if (wx < minX) minX = wx;
+        if (wx > maxX) maxX = wx;
+        if (wz < minZ) minZ = wz;
+        if (wz > maxZ) maxZ = wz;
+      }
+    }
+  }
+
+  if (!Number.isFinite(minX)) {
+    return { rec, src, centerX: 0, centerZ: 0, radiusCells: 22 };
+  }
+
+  const centerX = Math.round((minX + maxX) * 0.5);
+  const centerZ = Math.round((minZ + maxZ) * 0.5);
+  let maxDistSq = 0;
+
+  for (let wz = minZ; wz <= maxZ; wz += 2) {
+    for (let wx = minX; wx <= maxX; wx += 2) {
+      const h = src.getHeight(wx, wz);
+      const w = src.getWaterLevel(wx, wz);
+      if (h >= SEA_LEVEL_STEPS || (w > SEA_LEVEL_STEPS && w > h)) {
+        const dSq = (wx - centerX) * (wx - centerX) + (wz - centerZ) * (wz - centerZ);
+        if (dSq > maxDistSq) maxDistSq = dSq;
+      }
+    }
+  }
+
+  // Include +4 source cells for coastal shoal & sand rim
+  const radiusCells = Math.max(18, Math.ceil(Math.sqrt(maxDistSq)) + 4);
+  return { rec, src, centerX, centerZ, radiusCells };
+}
+
 /**
  * Synthesizes a single composite ChunkedWorld containing faithful downsampled 3D voxel miniatures
  * of every saved island in the player's archipelago, complete with beaches, hills, ponds, landmarks,
@@ -45,20 +99,27 @@ export function buildArchipelagoScene(
   islands: ReadonlyArray<SavedIslandRecord>,
   viewportAspect = 1.4
 ): BuiltArchipelagoScene {
-  const layout = computeArchipelagoLayout(islands, viewportAspect);
+  const measured = islands.map((rec) => measureIslandFootprint(rec));
+  const layout = computeArchipelagoLayout(
+    measured.map((m) => ({
+      slotId: m.rec.slotId,
+      name: m.rec.name,
+      radiusCells: m.radiusCells,
+    })),
+    viewportAspect
+  );
   const k = layout.downsampleFactor;
   const world = new ChunkedWorld(128);
-  const propMiniatureScale = Math.max(0.24, 1.32 / k); // ~0.33x at k=4
+  const propMiniatureScale = Math.max(0.2, 1.32 / k); // ~0.33x at k=4
   const elevCompress = k * 0.72;
 
   const markers: ArchipelagoIslandMarker[] = [];
 
-  for (let idx = 0; idx < islands.length; idx++) {
-    const rec = islands[idx];
+  for (let idx = 0; idx < measured.length; idx++) {
+    const { rec, src, centerX, centerZ, radiusCells } = measured[idx];
     const pl = layout.placements[idx];
-    const src = ChunkedWorld.fromJSON(rec.world);
 
-    const coarseHalf = Math.ceil(src.playableHalfExtent / k);
+    const coarseHalf = Math.ceil((radiusCells + k) / k);
     let maxMiniSteps = SEA_LEVEL_STEPS + 4;
     let dryCellCount = 0;
 
@@ -75,8 +136,8 @@ export function buildArchipelagoScene(
         let maxPondW = 0;
         const matCounts = new Int16Array(8);
 
-        const baseSx = dx * k;
-        const baseSz = dz * k;
+        const baseSx = centerX + dx * k;
+        const baseSz = centerZ + dz * k;
         for (let sz = 0; sz < k; sz++) {
           for (let sx = 0; sx < k; sx++) {
             const wx = baseSx + sx;
@@ -169,8 +230,8 @@ export function buildArchipelagoScene(
       const meta = getPrefabMetadata(ent.prefabId);
       if (!meta) continue;
 
-      const tx = pl.cellOffsetX + Math.round(ent.wx / k);
-      const tz = pl.cellOffsetZ + Math.round(ent.wz / k);
+      const tx = pl.cellOffsetX + Math.round((ent.wx - centerX) / k);
+      const tz = pl.cellOffsetZ + Math.round((ent.wz - centerZ) / k);
       if (!world.isWithinPlayableBounds(tx, tz)) continue;
 
       const th = world.getHeight(tx, tz);
