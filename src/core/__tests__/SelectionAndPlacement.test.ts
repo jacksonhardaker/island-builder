@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CommandHistory } from '../tools/CommandHistory';
 import {
+  deletePlacedEntityCommand,
   movePlacedEntityCommand,
   placePrefabCommand,
   rotatePlacedEntityCommand,
@@ -123,5 +124,29 @@ describe('Placed Entity Selection, Nudge-Move & Rotate Commands', () => {
     expect(movePlacedEntityCommand(world, cottage, 1, 0)).toBeNull();
     // Original entity must remain safely intact
     expect(world.getEntityAt(0, 0, 0)?.id).toBe(cottage.id);
+  });
+
+  it('deletes a selected placed entity with atomic undo/redo restoration', () => {
+    const world = createFlatGrassWorld();
+    const history = new CommandHistory();
+
+    history.push(placePrefabCommand(world, 'cottage', 2, 2, 1));
+    const cottage = world.getEntityAt(2, 2, 0)!;
+    expect(cottage).toBeDefined();
+
+    const delCmd = deletePlacedEntityCommand(world, cottage);
+    expect(delCmd).not.toBeNull();
+    history.push(delCmd);
+    expect(world.getEntityAt(2, 2, 0)).toBeUndefined();
+
+    // Undo restores the deleted cottage with its exact ID and rotation
+    expect(history.undo(world)).toBe(true);
+    const restored = world.getEntityAt(2, 2, 0);
+    expect(restored?.id).toBe(cottage.id);
+    expect(restored?.rotationQuarterTurns).toBe(1);
+
+    // Redo deletes it again
+    expect(history.redo(world)).toBe(true);
+    expect(world.getEntityAt(2, 2, 0)).toBeUndefined();
   });
 });

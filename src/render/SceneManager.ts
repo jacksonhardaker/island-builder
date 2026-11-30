@@ -138,10 +138,12 @@ export class SceneManager {
   private gizmoRingShapeEl: SVGGElement | null = null;
   private gizmoArrowEls: Array<{ el: HTMLButtonElement; dx: number; dz: number }> = [];
   private gizmoRotateEl: HTMLButtonElement | null = null;
+  private gizmoDeleteEl: HTMLButtonElement | null = null;
   private selectedEntity: PlacedEntity | null = null;
   private selectedEntityWorld: ChunkedWorld | null = null;
   public onGizmoMove?: (dx: number, dz: number) => void;
   public onGizmoRotate?: () => void;
+  public onGizmoDelete?: () => void;
 
   // Placement Hold-to-Rotate radial 0/90/180/270 compass overlay
   private holdCompassEl: HTMLDivElement | null = null;
@@ -351,12 +353,16 @@ export class SceneManager {
         <button type="button" class="gizmo-rotate-btn" title="Rotate 90°" aria-label="Rotate 90 degrees">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
         </button>
+        <button type="button" class="gizmo-delete-btn" title="Delete" aria-label="Delete selected element">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm1 6h2v9h-2V9zm4 0h2v9h-2V9zM6 7h12l-1 13a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 7z"/></svg>
+        </button>
       `;
       overlay.insertAdjacentElement('afterend', gizmo);
       this.gizmoOverlayEl = gizmo;
       this.gizmoRingAnchorEl = gizmo.querySelector<HTMLDivElement>('.gizmo-ring-anchor');
       this.gizmoRingShapeEl = gizmo.querySelector<SVGGElement>('.gizmo-ring-shape');
       this.gizmoRotateEl = gizmo.querySelector<HTMLButtonElement>('.gizmo-rotate-btn');
+      this.gizmoDeleteEl = gizmo.querySelector<HTMLButtonElement>('.gizmo-delete-btn');
       this.gizmoArrowEls = Array.from(gizmo.querySelectorAll<HTMLButtonElement>('.gizmo-arrow-btn')).map((el) => ({
         el,
         dx: Number(el.dataset.dx ?? 0),
@@ -375,6 +381,13 @@ export class SceneManager {
         this.gizmoRotateEl.addEventListener('click', (e) => {
           e.stopPropagation();
           this.onGizmoRotate?.();
+        });
+      }
+      if (this.gizmoDeleteEl) {
+        this.gizmoDeleteEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+        this.gizmoDeleteEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.onGizmoDelete?.();
         });
       }
 
@@ -1202,8 +1215,8 @@ export class SceneManager {
       if (svg) svg.style.transform = `rotate(${deg.toFixed(1)}deg)`;
     }
 
-    // Place the Rotate button cleanly along the topmost bisector between the two upper arrows so it never overlaps!
-    if (this.gizmoRotateEl && arrowAngles.length === 4) {
+    // Place Rotate along the topmost bisector and Delete along the bottommost bisector so neither overlaps arrows
+    if ((this.gizmoRotateEl || this.gizmoDeleteEl) && arrowAngles.length === 4) {
       const sorted = [...arrowAngles].sort((a, b) => a - b);
       let bestBisector = -Math.PI / 2;
       let bestScore = Infinity;
@@ -1221,9 +1234,17 @@ export class SceneManager {
         }
       }
       const rotDistPx = arrowDistPx + 12;
-      const rx = center.sx + Math.cos(bestBisector) * rotDistPx;
-      const ry = center.sy + Math.sin(bestBisector) * rotDistPx;
-      this.gizmoRotateEl.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      if (this.gizmoRotateEl) {
+        const rx = center.sx + Math.cos(bestBisector) * rotDistPx;
+        const ry = center.sy + Math.sin(bestBisector) * rotDistPx;
+        this.gizmoRotateEl.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      }
+      if (this.gizmoDeleteEl) {
+        const opp = bestBisector + Math.PI;
+        const dx = center.sx + Math.cos(opp) * rotDistPx;
+        const dy = center.sy + Math.sin(opp) * rotDistPx;
+        this.gizmoDeleteEl.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      }
     }
 
     this.gizmoOverlayEl.style.display = 'block';

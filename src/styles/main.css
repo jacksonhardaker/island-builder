@@ -142,7 +142,8 @@ body,
 }
 
 .gizmo-arrow-btn,
-.gizmo-rotate-btn {
+.gizmo-rotate-btn,
+.gizmo-delete-btn {
   position: absolute;
   left: 0;
   top: 0;
@@ -166,7 +167,8 @@ body,
 }
 
 .gizmo-arrow-btn svg,
-.gizmo-rotate-btn svg {
+.gizmo-rotate-btn svg,
+.gizmo-delete-btn svg {
   width: 19px;
   height: 19px;
   display: block;
@@ -178,6 +180,11 @@ body,
   color: #b7ffca;
 }
 
+.gizmo-delete-btn {
+  border-color: rgba(255, 138, 128, 0.82);
+  color: #ff9e94;
+}
+
 .gizmo-arrow-btn:hover {
   background: rgba(255, 224, 158, 0.28);
   border-color: #fff3cf;
@@ -187,6 +194,12 @@ body,
 .gizmo-rotate-btn:hover {
   background: rgba(158, 255, 184, 0.26);
   border-color: #dcffe6;
+  color: #ffffff;
+}
+
+.gizmo-delete-btn:hover {
+  background: rgba(255, 138, 128, 0.28);
+  border-color: #ffd0cb;
   color: #ffffff;
 }
 

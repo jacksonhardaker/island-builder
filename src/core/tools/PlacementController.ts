@@ -408,3 +408,17 @@ export function rotatePlacedEntityCommand(
   const command = recorder.finalize();
   return command ? { command, updatedEntity } : null;
 }
+
+export function deletePlacedEntityCommand(
+  world: ChunkedWorld,
+  entity: PlacedEntity
+): WorldCommand | null {
+  const srcLayer = entity.stackLevel ?? 0;
+  const live = world.getEntityAt(entity.wx, entity.wz, srcLayer);
+  if (!live || live.id !== entity.id) return null;
+
+  const recorder = new StrokeRecorder(world, `delete_${live.prefabId}`);
+  recorder.recordEntityBefore(live.wx, live.wz, srcLayer);
+  world.removeEntityAt(live.wx, live.wz, srcLayer);
+  return recorder.finalize();
+}

@@ -3,6 +3,7 @@ import { CozyAudioEngine } from '../audio/CozyAudioEngine';
 import { CommandHistory, StrokeRecorder } from '../core/tools/CommandHistory';
 import {
   canPlacePrefabAt,
+  deletePlacedEntityCommand,
   movePlacedEntityCommand,
   placePrefabCommand,
   rotatePlacedEntityCommand,
@@ -90,6 +91,7 @@ export class GestureController {
 
     this.sceneManager.onGizmoMove = (dx, dz) => this.nudgeSelectedEntity(dx, dz);
     this.sceneManager.onGizmoRotate = () => this.rotateSelectedEntity();
+    this.sceneManager.onGizmoDelete = () => this.deleteSelectedEntity();
 
     this.bindEvents();
   }
@@ -143,6 +145,18 @@ export class GestureController {
     this.sceneManager.syncWorld(this.world);
     this.selectEntity(result.updatedEntity);
     this.audio.playSculptNote(28, 'smooth');
+    this.onWorldChanged();
+    return true;
+  }
+
+  public deleteSelectedEntity(): boolean {
+    if (!this.selectedEntity) return false;
+    const cmd = deletePlacedEntityCommand(this.world, this.selectedEntity);
+    if (!cmd) return false;
+    this.history.push(cmd);
+    this.sceneManager.syncWorld(this.world);
+    this.selectEntity(null);
+    this.audio.playSculptNote(16, 'smooth');
     this.onWorldChanged();
     return true;
   }
