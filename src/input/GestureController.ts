@@ -209,21 +209,21 @@ export class GestureController {
         this.cancelPendingPlacement();
         this.suppressSingleUntilAllUp = false;
 
-        const isRightOrMiddle = e.button === 2 || e.button === 1;
-        const isShiftOrbit = e.shiftKey;
-
-        if (e.button === 1 || (isRightOrMiddle && e.shiftKey)) {
+        if (e.shiftKey || e.button === 1) {
           this.singlePanMode = true;
           this.singleOrbitMode = false;
           this.singleZoomMode = false;
+          this.sceneManager.setBrushCursor(null, null, this.world, this.brushRadius);
+          this.sceneManager.clearPlacementPreview();
           return;
         }
 
-        if (isRightOrMiddle || isShiftOrbit) {
+        if (e.button === 2) {
           this.singleOrbitMode = true;
           this.singlePanMode = false;
           this.singleZoomMode = false;
           this.sceneManager.setBrushCursor(null, null, this.world, this.brushRadius);
+          this.sceneManager.clearPlacementPreview();
           return;
         }
 
