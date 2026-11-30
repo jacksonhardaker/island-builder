@@ -17,6 +17,7 @@ import { IslandSaveStore, SavedIslandRecord } from './storage/IslandSaveStore';
 import { AppViewMode, HudController } from './ui/HudController';
 
 const QUALITY_STORAGE_KEY = 'pocket_atoll_graphics_quality_v1';
+const TIME_OF_DAY_STORAGE_KEY = 'pocket_atoll_time_of_day_v1';
 
 function loadSavedQuality(): GraphicsQuality {
   try {
@@ -31,6 +32,29 @@ function loadSavedQuality(): GraphicsQuality {
 function saveQuality(quality: GraphicsQuality): void {
   try {
     localStorage.setItem(QUALITY_STORAGE_KEY, quality);
+  } catch {
+    // ignore
+  }
+}
+
+function loadSavedTimeOfDay(fallback?: number): number {
+  try {
+    const raw = localStorage.getItem(TIME_OF_DAY_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) {
+        return Math.max(0, Math.min(1, parsed));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return fallback !== undefined && Number.isFinite(fallback) ? Math.max(0, Math.min(1, fallback)) : 0.33;
+}
+
+function saveTimeOfDay(t: number): void {
+  try {
+    localStorage.setItem(TIME_OF_DAY_STORAGE_KEY, String(Math.max(0, Math.min(1, t))));
   } catch {
     // ignore
   }
@@ -66,9 +90,8 @@ async function bootstrap(): Promise<void> {
   const initialQuality = loadSavedQuality();
   const sceneManager = new SceneManager(canvas, initialQuality);
 
-  if (activeRecord?.timeOfDay !== undefined) {
-    sceneManager.setTimeOfDay(activeRecord.timeOfDay);
-  }
+  const initialTimeOfDay = loadSavedTimeOfDay(activeRecord?.timeOfDay);
+  sceneManager.setTimeOfDay(initialTimeOfDay);
 
   let appViewMode: AppViewMode = 'archipelago';
   let saveTimer: number | null = null;
@@ -168,7 +191,6 @@ async function bootstrap(): Promise<void> {
     history.clear();
     gestures.setWorld(world);
 
-    sceneManager.setTimeOfDay(target.timeOfDay ?? 0.33);
     sceneManager.enterIslandEditMode(world, true);
 
     hud.setIslandsList(islands, activeSlotId);
@@ -257,6 +279,7 @@ async function bootstrap(): Promise<void> {
     },
     onToggleMute: () => audio.toggleMute(),
     onTimeOfDayChange: (t) => {
+      saveTimeOfDay(t);
       sceneManager.setTimeOfDay(t);
       if (appViewMode === 'island') {
         evaluateAndScheduleSave(false);
@@ -358,6 +381,7 @@ async function bootstrap(): Promise<void> {
 
   hud.setIslandsList(islands, activeSlotId);
   hud.setGraphicsQualityVisual(initialQuality);
+  hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay());
   evaluateAndScheduleSave(false);
 
   // Launch onto the angled Archipelago view by default!
