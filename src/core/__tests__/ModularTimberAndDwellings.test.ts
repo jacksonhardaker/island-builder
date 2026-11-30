@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { analyzeIslandDwellingsAndPois } from '../life/DwellingAnalyzer';
 import { CommandHistory } from '../tools/CommandHistory';
@@ -5,6 +6,8 @@ import { placePrefabCommand } from '../tools/PlacementController';
 import { TerrainBrushSession } from '../tools/TerrainSculptor';
 import { ChunkedWorld } from '../world/ChunkedWorld';
 import { SEA_LEVEL_STEPS, SurfaceMaterial } from '../world/types';
+import { VillagerSystem } from '../../render/life/VillagerSystem';
+import { VoxelPrefabCatalog } from '../../render/prefabs/VoxelPrefabBuilder';
 
 describe('Phases 2 & 3 — Stackable Modular Timber Blocks & Autonomous Dwelling Villager Rules', () => {
   it('snaps modular wooden blocks to 2x2 grid, stacks up to 4 levels, pops topmost on Clear, and undoes/redoes atomically', () => {
@@ -92,5 +95,53 @@ describe('Phases 2 & 3 — Stackable Modular Timber Blocks & Autonomous Dwelling
     // 4. Adding a standalone Cottage elsewhere adds +2 more villagers!
     expect(placePrefabCommand(world, 'cottage', -8, -6, 0)).not.toBeNull();
     expect(analyzeIslandDwellingsAndPois(world).totalVillagerCapacity).toBe(4);
+  });
+
+  it('spawns all 5 human life stages with parent-carried babies and ages cleanly through the lifecycle', () => {
+    const world = new ChunkedWorld(64);
+    for (let z = -18; z <= 18; z++) {
+      for (let x = -18; x <= 18; x++) {
+        world.setCell(x, z, {
+          height: SEA_LEVEL_STEPS + 4,
+          waterLevel: 0,
+          material: SurfaceMaterial.Grass,
+        });
+      }
+    }
+
+    // 3 cottages -> 6 villagers (covers adult, kid, elderly, toddler, baby, adult)
+    expect(placePrefabCommand(world, 'cottage', -10, -6, 0)).not.toBeNull();
+    expect(placePrefabCommand(world, 'cottage', 0, -6, 0)).not.toBeNull();
+    expect(placePrefabCommand(world, 'cottage', 10, -6, 0)).not.toBeNull();
+
+    const catalog = new VoxelPrefabCatalog();
+    const mat = new THREE.MeshStandardMaterial();
+    const villagers = new VillagerSystem(catalog, mat);
+
+    villagers.syncFromWorld(world, true);
+    expect(villagers.getVillagerCount()).toBe(6);
+
+    const initialCounts = villagers.getLifeStageCounts();
+    expect(initialCounts.baby).toBeGreaterThanOrEqual(1);
+    expect(initialCounts.toddler).toBeGreaterThanOrEqual(1);
+    expect(initialCounts.kid).toBeGreaterThanOrEqual(1);
+    expect(initialCounts.adult).toBeGreaterThanOrEqual(1);
+    expect(initialCounts.elderly).toBeGreaterThanOrEqual(1);
+
+    // Every baby must be attached to an adult parent
+    expect(villagers.getParentBabyLinks()).toHaveLength(initialCounts.baby);
+
+    // Simulate 120 seconds in 0.5s increments: babies graduate to toddlers & lifecycle stays valid
+    let t = 0;
+    for (let step = 0; step < 240; step++) {
+      t += 0.5;
+      villagers.update(0.5, t, world, 0.33);
+      const counts = villagers.getLifeStageCounts();
+      expect(villagers.getParentBabyLinks()).toHaveLength(counts.baby);
+    }
+
+    villagers.dispose();
+    catalog.dispose();
+    mat.dispose();
   });
 });

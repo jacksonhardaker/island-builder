@@ -644,13 +644,29 @@ export class VoxelPrefabCatalog {
     this.geometries.set(
       'villager_head',
       buildCompositeBoxGeometry([
-        // Pivots at base of neck (0, 0, 0)
+        // Pivots at base of neck (0, 0, 0); front face plane sits at z = +0.031
         { x: 0, y: -0.003, z: 0, w: 0.026, h: 0.02, d: 0.026, tileTop: AtlasTile.VillagerSkin, shade: 0.92 },
         { x: 0, y: 0.015, z: 0, w: 0.058, h: 0.056, d: 0.058, tileTop: AtlasTile.VillagerSkin, shade: 1.0 },
         { x: 0, y: 0.023, z: 0, w: 0.064, h: 0.038, d: 0.062, tileTop: AtlasTile.VillagerSkin, shade: 0.99 },
-        // Hair & cap crown
-        { x: 0, y: 0.063, z: -0.003, w: 0.064, h: 0.021, d: 0.064, tileTop: AtlasTile.TimberBeam, shade: 1.04 },
-        { x: 0, y: 0.04, z: -0.025, w: 0.062, h: 0.032, d: 0.018, tileTop: AtlasTile.TimberBeam, shade: 0.96 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_hair',
+      buildCompositeBoxGeometry([
+        // Neutral light-base hair cap so instanceColor tints cleanly into brown, auburn, blonde, or elderly silver-white!
+        { x: 0, y: 0.062, z: -0.003, w: 0.066, h: 0.022, d: 0.066, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
+        { x: 0, y: 0.038, z: -0.025, w: 0.064, h: 0.034, d: 0.019, tileTop: AtlasTile.VillagerCloth, shade: 0.93 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_cane',
+      buildCompositeBoxGeometry([
+        // Pivots at elderly right-hand grip (0, 0, 0); hooked handle + slim oak shaft reaching down to ground
+        { x: 0, y: 0.002, z: -0.006, w: 0.01, h: 0.01, d: 0.024, tileTop: AtlasTile.TimberBeam, shade: 0.82 },
+        { x: 0, y: -0.006, z: -0.016, w: 0.009, h: 0.014, d: 0.009, tileTop: AtlasTile.TimberBeam, shade: 0.78 },
+        { x: 0, y: -0.145, z: 0.003, w: 0.009, h: 0.152, d: 0.009, tileTop: AtlasTile.TimberBeam, shade: 0.86 },
       ])
     );
 
