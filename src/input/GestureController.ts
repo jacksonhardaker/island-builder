@@ -49,6 +49,7 @@ export class GestureController {
   public placementRotation: 0 | 1 | 2 | 3 = 0;
   public brushRadius = 6;
   public onSelectArchipelagoIsland?: (slotId: string) => void;
+  public onHoverArchipelagoIsland?: (slotId: string | null) => void;
   public onSelectionChanged?: (entity: PlacedEntity | null) => void;
 
   private pointers = new Map<number, ActivePointer>();
@@ -347,6 +348,8 @@ export class GestureController {
         const ndc = this.toNdc(clientX, clientY);
         const hitId = this.sceneManager.pickArchipelagoIslandAtNdc(ndc.x, ndc.y);
         this.canvas.style.cursor = hitId ? 'pointer' : 'default';
+        this.sceneManager.setHoveredArchipelagoIsland(hitId);
+        this.onHoverArchipelagoIsland?.(hitId);
         return;
       }
 
@@ -401,6 +404,10 @@ export class GestureController {
       if (this.pointers.size === 0 && e.pointerType === 'mouse') {
         lastHoverX = -99999;
         lastHoverY = -99999;
+        if (this.archipelagoMode) {
+          this.sceneManager.setHoveredArchipelagoIsland(null);
+          this.onHoverArchipelagoIsland?.(null);
+        }
         this.sceneManager.setBrushCursorWorld(null, null, this.world, this.brushRadius);
         this.sceneManager.clearPlacementPreview();
       }

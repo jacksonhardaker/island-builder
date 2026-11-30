@@ -33,6 +33,7 @@ export interface HudCallbacks {
   onTimeOfDayChange: (t: number) => void;
   onSelectGraphicsQuality: (quality: GraphicsQuality) => void;
   onEnterArchipelagoView: () => void;
+  onHoverArchipelagoIsland?: (slotId: string | null) => void;
   onSelectSaveSlot: (slotId: string) => void;
   onCreateNewIsland: () => void;
   onDeleteIsland: (slotId: string) => void;
@@ -565,10 +566,24 @@ export class HudController {
       .join('');
 
     this.archipelagoLabelsLayer.querySelectorAll<HTMLButtonElement>('.arch-island-label').forEach((btn) => {
+      const slotId = btn.dataset.slot!;
       btn.addEventListener('click', () => {
-        const slotId = btn.dataset.slot!;
         this.callbacks.onSelectSaveSlot(slotId);
       });
+      btn.addEventListener('pointerenter', () => {
+        this.setHoveredArchipelagoIsland(slotId);
+        this.callbacks.onHoverArchipelagoIsland?.(slotId);
+      });
+      btn.addEventListener('pointerleave', () => {
+        this.setHoveredArchipelagoIsland(null);
+        this.callbacks.onHoverArchipelagoIsland?.(null);
+      });
+    });
+  }
+
+  public setHoveredArchipelagoIsland(slotId: string | null): void {
+    this.archipelagoLabelsLayer.querySelectorAll<HTMLButtonElement>('.arch-island-label').forEach((btn) => {
+      btn.classList.toggle('hovered', slotId !== null && btn.dataset.slot === slotId);
     });
   }
 

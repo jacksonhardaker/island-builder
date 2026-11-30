@@ -161,6 +161,10 @@ export class SceneManager {
   private aquaticLife!: AquaticLifeSystem;
   private villagerSystem!: VillagerSystem;
   private archipelagoScene: BuiltArchipelagoScene | null = null;
+  private readonly archHoverHaloMesh: THREE.Mesh;
+  private readonly archHoverHaloMaterial: THREE.ShaderMaterial;
+  private hoveredArchIslandId: string | null = null;
+  private archHoverOpacity = 0;
   private propScaleMultiplier = 1.0;
   private cameraArrivalTween: {
     elapsed: number;
@@ -403,6 +407,49 @@ export class SceneManager {
     this.villagerSystem = new VillagerSystem(this.propCatalog, this.staticPropMaterial);
     this.ambientGroup.add(this.aquaticLife.group);
     this.ambientGroup.add(this.villagerSystem.group);
+
+    // Soft additive sunlit glow halo shown under the hovered island in Archipelago View
+    const haloGeo = new THREE.PlaneGeometry(2, 2);
+    haloGeo.rotateX(-Math.PI / 2);
+    this.archHoverHaloMaterial = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: this.sharedShaderUniforms.uTime,
+        uOpacity: { value: 0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv * 2.0 - 1.0;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float r = length(vUv);
+          if (r > 1.0) discard;
+          float pulse = 0.92 + 0.08 * sin(uTime * 3.4);
+          // Soft warm sunlit radial aura + luminous outer shoreline ring
+          float coreGlow = exp(-r * r * 2.8) * 0.42;
+          float ring = smoothstep(0.56, 0.74, r) * (1.0 - smoothstep(0.74, 0.94, r)) * 0.78;
+          float outerMist = (1.0 - smoothstep(0.62, 1.0, r)) * 0.24;
+          float alpha = (coreGlow + ring + outerMist) * pulse * uOpacity;
+          vec3 warmGold = vec3(1.0, 0.90, 0.62);
+          vec3 seaGlow = vec3(0.55, 0.94, 0.95);
+          vec3 col = mix(seaGlow, warmGold, smoothstep(0.25, 0.82, r));
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    this.archHoverHaloMesh = new THREE.Mesh(haloGeo, this.archHoverHaloMaterial);
+    this.archHoverHaloMesh.renderOrder = 5;
+    this.archHoverHaloMesh.visible = false;
+    this.scene.add(this.archHoverHaloMesh);
 
     this.currentLighting = evaluateLightingAtTime(this.timeOfDay);
     this.configureShadowFrustumForQuality();
@@ -1270,6 +1317,9 @@ export class SceneManager {
     this.hideBrushCursorOverlay();
     this.setSelectedEntity(null);
     this.setHoldRotateOverlay(null);
+    this.hoveredArchIslandId = null;
+    this.archHoverOpacity = 0;
+    this.archHoverHaloMesh.visible = false;
     this.cameraArrivalTween = null;
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -1293,6 +1343,9 @@ export class SceneManager {
 
   public enterIslandEditMode(world: ChunkedWorld, animateArrival = true): void {
     this.archipelagoScene = null;
+    this.hoveredArchIslandId = null;
+    this.archHoverOpacity = 0;
+    this.archHoverHaloMesh.visible = false;
     this.propScaleMultiplier = 1.0;
     this.clearPlacementPreview();
     this.hideBrushCursorOverlay();
@@ -1331,6 +1384,23 @@ export class SceneManager {
     const farPoint = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera);
     const dir = farPoint.sub(rayOrigin).normalize();
     return pickArchipelagoIsland(rayOrigin, dir, this.archipelagoScene);
+  }
+
+  public setHoveredArchipelagoIsland(slotId: string | null): void {
+    if (!this.archipelagoScene) {
+      this.hoveredArchIslandId = null;
+      return;
+    }
+    this.hoveredArchIslandId = slotId;
+    if (slotId) {
+      const marker = this.archipelagoScene.markers.find((m) => m.slotId === slotId);
+      if (marker) {
+        const seaY = waterStepsToWorldY(SEA_LEVEL_STEPS);
+        this.archHoverHaloMesh.position.set(marker.worldX, seaY + 0.055, marker.worldZ);
+        const radius = Math.max(2.6, marker.hitRadiusWorld * 1.42);
+        this.archHoverHaloMesh.scale.set(radius, 1, radius);
+      }
+    }
   }
 
   public getArchipelagoScreenLabels(): Array<{
@@ -2050,6 +2120,17 @@ export class SceneManager {
 
     this.sharedShaderUniforms.uTime.value = elapsedSeconds;
 
+    if (this.isArchipelagoMode()) {
+      const targetOp = this.hoveredArchIslandId ? 1.0 : 0.0;
+      const rate = targetOp > this.archHoverOpacity ? 8.5 : 6.5;
+      this.archHoverOpacity += (targetOp - this.archHoverOpacity) * Math.min(1, dt * rate);
+      this.archHoverHaloMaterial.uniforms.uOpacity.value = this.archHoverOpacity;
+      this.archHoverHaloMesh.visible = this.archHoverOpacity > 0.01;
+    } else if (this.archHoverHaloMesh.visible) {
+      this.archHoverOpacity = 0;
+      this.archHoverHaloMesh.visible = false;
+    }
+
     if (this.rotorBatch && this.rotorStates.length > 0) {
       const rotMat = new THREE.Matrix4();
       const outMat = new THREE.Matrix4();
@@ -2139,6 +2220,8 @@ export class SceneManager {
     this.boatPropMaterial.dispose();
     this.beaconMaterial.dispose();
     this.ghostMaterial.dispose();
+    this.archHoverHaloMesh.geometry.dispose();
+    this.archHoverHaloMaterial.dispose();
     this.waterSystem.dispose();
     this.composer.dispose();
     this.renderer.dispose();

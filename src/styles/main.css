@@ -1092,10 +1092,13 @@ body,
   transition: transform 0.15s ease, background 0.15s ease;
 }
 
-.arch-island-label:hover {
-  transform: translate(-50%, -108%) scale(1.04);
-  background: rgba(28, 52, 70, 0.94);
+.arch-island-label:hover,
+.arch-island-label.hovered {
+  transform: translate(-50%, -110%) scale(1.06);
+  background: rgba(28, 52, 70, 0.96);
+  border-color: rgba(255, 224, 158, 0.92);
   color: var(--accent-warm);
+  box-shadow: 0 8px 22px rgba(6, 18, 28, 0.45), 0 0 18px rgba(255, 224, 158, 0.48);
 }
 
 .archipelago-footer {

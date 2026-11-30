@@ -211,6 +211,9 @@ async function bootstrap(): Promise<void> {
   gestures.onSelectArchipelagoIsland = (slotId) => {
     void enterIslandView(slotId);
   };
+  gestures.onHoverArchipelagoIsland = (slotId) => {
+    hud.setHoveredArchipelagoIsland(slotId);
+  };
   gestures.onSelectionChanged = (entity) => {
     const label = entity ? (getPrefabMetadata(entity.prefabId)?.label ?? entity.prefabId) : null;
     hud.updateSelectionHint(label);
@@ -294,6 +297,9 @@ async function bootstrap(): Promise<void> {
     },
     onEnterArchipelagoView: () => {
       void enterArchipelagoView();
+    },
+    onHoverArchipelagoIsland: (slotId) => {
+      sceneManager.setHoveredArchipelagoIsland(slotId);
     },
     onSelectSaveSlot: (slotId) => {
       void enterIslandView(slotId);
