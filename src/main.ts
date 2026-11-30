@@ -11,6 +11,7 @@ import {
 } from './debug/VisualBenchmarkScene';
 import { GestureController } from './input/GestureController';
 import { initPwaUpdateManager } from './pwa/PwaUpdateManager';
+import { getPrefabMetadata } from './render/prefabs/PrefabCatalog';
 import { GraphicsQuality, SceneManager } from './render/SceneManager';
 import { IslandSaveStore, SavedIslandRecord } from './storage/IslandSaveStore';
 import { AppViewMode, HudController } from './ui/HudController';
@@ -188,11 +189,22 @@ async function bootstrap(): Promise<void> {
   gestures.onSelectArchipelagoIsland = (slotId) => {
     void enterIslandView(slotId);
   };
+  gestures.onSelectionChanged = (entity) => {
+    const label = entity ? (getPrefabMetadata(entity.prefabId)?.label ?? entity.prefabId) : null;
+    hud.updateSelectionHint(label);
+  };
 
   hud = new HudController(hudRoot, progression, {
     onSelectViewportControl: (mode) => {
       gestures.mode = 'viewport';
       gestures.viewportMode = mode;
+      gestures.activePrefabId = null;
+      gestures.selectEntity(null);
+      sceneManager.clearPlacementPreview();
+      sceneManager.setBrushCursor(null, null, world, gestures.brushRadius);
+    },
+    onSelectEntityMode: () => {
+      gestures.mode = 'select';
       gestures.activePrefabId = null;
       sceneManager.clearPlacementPreview();
       sceneManager.setBrushCursor(null, null, world, gestures.brushRadius);
@@ -201,18 +213,19 @@ async function bootstrap(): Promise<void> {
       gestures.mode = 'brush';
       gestures.activeTool = tool;
       gestures.activePrefabId = null;
+      gestures.selectEntity(null);
       sceneManager.clearPlacementPreview();
     },
     onSelectPrefab: (prefabId) => {
       gestures.mode = 'place_prefab';
       gestures.activePrefabId = prefabId;
+      gestures.selectEntity(null);
       sceneManager.setBrushCursor(null, null, world, gestures.brushRadius);
     },
     onSelectRadius: (radius) => {
       gestures.brushRadius = radius;
       sceneManager.refreshCursorRadius(world, radius);
     },
-    onRotatePlacement: () => gestures.rotatePlacementClockwise(),
     onToggleSandbox: () => {
       const next = !progression.isSandboxMode();
       progression.setSandboxMode(next, world);
@@ -229,6 +242,7 @@ async function bootstrap(): Promise<void> {
     onUndo: () => {
       if (appViewMode === 'island' && history.undo(world)) {
         sceneManager.syncWorld(world);
+        gestures.reconcileSelectionAfterWorldChange();
         audio.playSculptNote(20, 'smooth');
         evaluateAndScheduleSave(false);
       }
@@ -236,6 +250,7 @@ async function bootstrap(): Promise<void> {
     onRedo: () => {
       if (appViewMode === 'island' && history.redo(world)) {
         sceneManager.syncWorld(world);
+        gestures.reconcileSelectionAfterWorldChange();
         audio.playSculptNote(26, 'smooth');
         evaluateAndScheduleSave(false);
       }
@@ -421,15 +436,18 @@ async function bootstrap(): Promise<void> {
       if (e.shiftKey) {
         if (history.redo(world)) {
           sceneManager.syncWorld(world);
+          gestures.reconcileSelectionAfterWorldChange();
           evaluateAndScheduleSave(false);
         }
       } else if (history.undo(world)) {
         sceneManager.syncWorld(world);
+        gestures.reconcileSelectionAfterWorldChange();
         evaluateAndScheduleSave(false);
       }
     } else if (e.key.toLowerCase() === 'r') {
-      const q = gestures.rotatePlacementClockwise();
-      hud.syncRotationAngle(q);
+      gestures.rotatePlacementClockwise();
+    } else if (e.key === 'Escape') {
+      gestures.selectEntity(null);
     }
   });
 

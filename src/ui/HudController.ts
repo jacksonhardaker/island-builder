@@ -22,10 +22,10 @@ export interface ArchipelagoLabelSpec {
 
 export interface HudCallbacks {
   onSelectViewportControl: (mode: ViewportControlMode) => void;
+  onSelectEntityMode: () => void;
   onSelectBrushTool: (tool: SculptToolId) => void;
   onSelectPrefab: (prefabId: string) => void;
   onSelectRadius: (radius: number) => void;
-  onRotatePlacement: () => number;
   onToggleSandbox: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -86,7 +86,7 @@ export class HudController {
   private viewMode: AppViewMode = 'archipelago';
   private activeCategory: DockCategory = 'sculpt';
   private activeBuildSubCategory: BuildSubCategory = 'structures';
-  private activeMode: 'viewport' | 'brush' | 'prefab' = 'viewport';
+  private activeMode: 'viewport' | 'select' | 'brush' | 'prefab' = 'viewport';
   private activeViewportMode: ViewportControlMode | null = 'orbit';
   private activeBrushTool: SculptToolId = 'raise';
   private activePrefabId: string | null = null;
@@ -95,7 +95,6 @@ export class HudController {
   private islandsList: SavedIslandRecord[] = [];
   private pendingDeleteSlotId: string | null = null;
   private graphicsQuality: GraphicsQuality = 'performance';
-  private rotationQuarter = 0;
   private milestonePopoverOpen = false;
   private saveModalOpen = false;
   private toastTimer: number | null = null;
@@ -116,7 +115,6 @@ export class HudController {
   private timeSlider!: HTMLInputElement;
   private hintBanner!: HTMLElement;
   private sizeGroup!: HTMLElement;
-  private rotateBtn!: HTMLButtonElement;
   private buildSubRow!: HTMLElement;
   private dockItemsRow!: HTMLElement;
   private viewportRail!: HTMLElement;
@@ -220,7 +218,7 @@ export class HudController {
 
       <div class="archipelago-labels-layer" id="archipelago-labels-layer"></div>
 
-      <aside class="viewport-rail" id="viewport-rail" role="group" aria-label="1-touch viewport controls">
+      <aside class="viewport-rail" id="viewport-rail" role="group" aria-label="1-touch viewport and selection controls">
         ${VIEWPORT_CONTROLS.map(
           (v) => `
             <button
@@ -234,6 +232,17 @@ export class HudController {
             </button>
           `
         ).join('')}
+        <button
+          class="viewport-btn ${this.activeMode === 'select' ? 'active' : ''}"
+          data-rail-select="true"
+          title="Select a placed tree or building to move or rotate it"
+          aria-label="Select"
+        >
+          <svg class="gi-icon gi-md" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M5 3l14 9.5-6.2 1.2L9.6 20 5 3z"/>
+          </svg>
+          <span>Select</span>
+        </button>
       </aside>
 
       <div class="modal-backdrop hidden" id="save-modal">
@@ -302,10 +311,6 @@ export class HudController {
             <button class="size-chip active" data-radius="6" title="Medium brush">M</button>
             <button class="size-chip" data-radius="10" title="Large brush">L</button>
           </div>
-          <button class="rotate-chip hidden" id="btn-rotate" title="Rotate 90° (R)">
-            ${renderGameIcon('clockwise-rotation', 'gi-icon gi-xs')}
-            <span id="rotate-deg-label">0°</span>
-          </button>
         </div>
 
         <div class="dock-shell">
@@ -349,7 +354,6 @@ export class HudController {
     this.timeSlider = this.root.querySelector('.time-slider')!;
     this.hintBanner = this.root.querySelector('#tool-hint-text')!;
     this.sizeGroup = this.root.querySelector('#size-group')!;
-    this.rotateBtn = this.root.querySelector('#btn-rotate')!;
     this.buildSubRow = this.root.querySelector('#build-subtabs')!;
     this.dockItemsRow = this.root.querySelector('#dock-items-row')!;
     this.viewportRail = this.root.querySelector('#viewport-rail')!;
@@ -371,6 +375,10 @@ export class HudController {
 
     this.root.querySelectorAll<HTMLButtonElement>('.viewport-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (btn.dataset.railSelect === 'true') {
+          this.selectEntityControl();
+          return;
+        }
         const mode = btn.dataset.viewport as ViewportControlMode;
         this.selectViewportControl(mode);
       });
@@ -401,11 +409,6 @@ export class HudController {
         chip.classList.add('active');
         this.callbacks.onSelectRadius(this.activeRadius);
       });
-    });
-
-    this.rotateBtn.addEventListener('click', () => {
-      this.rotationQuarter = this.callbacks.onRotatePlacement();
-      this.syncRotationAngle(this.rotationQuarter);
     });
 
     this.sandboxBtn.addEventListener('click', () => {
@@ -639,10 +642,11 @@ export class HudController {
     }
   }
 
-  public syncRotationAngle(quarterTurns: number): void {
-    this.rotationQuarter = quarterTurns;
-    const degEl = this.root.querySelector('#rotate-deg-label');
-    if (degEl) degEl.textContent = `${quarterTurns * 90}°`;
+  public updateSelectionHint(selectedLabel: string | null): void {
+    if (this.activeMode !== 'select') return;
+    this.hintBanner.textContent = selectedLabel
+      ? `Selected ${selectedLabel} • Use arrows to move or ↻ to rotate • Tap again to deselect`
+      : 'Tap a placed tree or building to move or rotate it';
   }
 
   public renderDockItems(): void {
@@ -758,9 +762,24 @@ export class HudController {
     this.callbacks.onSelectViewportControl(mode);
   }
 
+  private selectEntityControl(): void {
+    this.activeMode = 'select';
+    this.activeViewportMode = null;
+    this.activePrefabId = null;
+
+    this.hintBanner.textContent = 'Tap a placed tree or building to move or rotate it';
+
+    this.syncViewportRail();
+    this.renderDockItems();
+    this.callbacks.onSelectEntityMode();
+  }
+
   private syncViewportRail(): void {
     this.root.querySelectorAll<HTMLButtonElement>('.viewport-btn').forEach((btn) => {
-      const isMatch = this.activeMode === 'viewport' && btn.dataset.viewport === this.activeViewportMode;
+      const isMatch =
+        btn.dataset.railSelect === 'true'
+          ? this.activeMode === 'select'
+          : this.activeMode === 'viewport' && btn.dataset.viewport === this.activeViewportMode;
       btn.classList.toggle('active', isMatch);
     });
   }
@@ -789,11 +808,11 @@ export class HudController {
     this.activePrefabId = meta.id;
     const actionVerb =
       meta.category === 'flora'
-        ? 'Tap or drag to scatter'
+        ? 'Tap to place • Hold to rotate • Drag to scatter'
         : meta.isModularTimber
-        ? 'Tap side-by-side or onto a block to stack'
-        : 'Tap to place';
-    this.hintBanner.textContent = `${actionVerb}: ${meta.hint}`;
+        ? 'Tap to place/stack • Hold to rotate 90°'
+        : 'Tap to place • Hold to rotate 90°';
+    this.hintBanner.textContent = `${actionVerb} (${meta.label})`;
 
     this.syncViewportRail();
     this.renderDockItems();
@@ -802,11 +821,7 @@ export class HudController {
 
   private syncMetaRowControls(): void {
     const showSize = this.activeMode === 'brush';
-    const prefabMeta = this.activePrefabId ? PREFAB_CATALOG.find((p) => p.id === this.activePrefabId) : undefined;
-    const showRotate = this.activeMode === 'prefab' && Boolean(prefabMeta?.rotatable);
-
     this.sizeGroup.classList.toggle('hidden', !showSize);
-    this.rotateBtn.classList.toggle('hidden', !showRotate);
   }
 
   public syncProgression(status: ProgressionStatus, newlyUnlocked: MilestoneTier[]): void {

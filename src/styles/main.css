@@ -111,6 +111,119 @@ body,
   pointer-events: none;
 }
 
+/* In-Scene Selection & Manipulation Gizmo */
+.selection-gizmo-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  overflow: hidden;
+  display: none;
+}
+
+.gizmo-ring-anchor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.gizmo-ring-svg {
+  position: absolute;
+  left: -160px;
+  top: -160px;
+  width: 320px;
+  height: 320px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.gizmo-arrow-btn,
+.gizmo-rotate-btn {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 224, 158, 0.78);
+  background: rgba(16, 32, 46, 0.84);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #ffe09e;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 4px 14px rgba(4, 14, 22, 0.45);
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  will-change: transform;
+}
+
+.gizmo-arrow-btn svg,
+.gizmo-rotate-btn svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+  pointer-events: none;
+}
+
+.gizmo-rotate-btn {
+  border-color: rgba(158, 255, 184, 0.8);
+  color: #b7ffca;
+}
+
+.gizmo-arrow-btn:hover {
+  background: rgba(255, 224, 158, 0.28);
+  border-color: #fff3cf;
+  color: #ffffff;
+}
+
+.gizmo-rotate-btn:hover {
+  background: rgba(158, 255, 184, 0.26);
+  border-color: #dcffe6;
+  color: #ffffff;
+}
+
+/* Placement Hold-to-Rotate Radial Compass */
+.hold-rotate-compass {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 112px;
+  height: 112px;
+  z-index: 7;
+  pointer-events: none;
+  display: none;
+  will-change: transform;
+}
+
+.hold-compass-svg {
+  width: 112px;
+  height: 112px;
+  display: block;
+}
+
+.hold-compass-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 32, 46, 0.88);
+  border: 1px solid rgba(255, 224, 158, 0.65);
+  color: #ffe09e;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
 #hud-root {
   position: fixed;
   inset: 0;

@@ -109,6 +109,9 @@ export class SceneManager {
   private readonly chunkGroup = new THREE.Group();
   private readonly propGroup = new THREE.Group();
   private readonly instancedBatches: THREE.InstancedMesh[] = [];
+  private readonly pickablePropBatches: Array<{ mesh: THREE.InstancedMesh; entities: PlacedEntity[] }> = [];
+  private readonly entityRaycaster = new THREE.Raycaster();
+  private readonly ndcScratch = new THREE.Vector2();
   private rotorBatch: THREE.InstancedMesh | null = null;
   private beaconBatch: THREE.InstancedMesh | null = null;
   private rotorStates: RotorInstanceState[] = [];
@@ -128,6 +131,24 @@ export class SceneManager {
   private lastCursorMatrix: [number, number, number, number] = [0, 0, 0, 0];
   private lastCursorWorldPos: { x: number; y: number; z: number; radiusCells: number } | null = null;
   private readonly cursorProjScratch = new THREE.Vector3();
+
+  // In-scene Selection Gizmo (4 directional move arrows + 90° rotate button + 3D ground ring)
+  private gizmoOverlayEl: HTMLDivElement | null = null;
+  private gizmoRingAnchorEl: HTMLDivElement | null = null;
+  private gizmoRingShapeEl: SVGGElement | null = null;
+  private gizmoArrowEls: Array<{ el: HTMLButtonElement; dx: number; dz: number }> = [];
+  private gizmoRotateEl: HTMLButtonElement | null = null;
+  private selectedEntity: PlacedEntity | null = null;
+  private selectedEntityWorld: ChunkedWorld | null = null;
+  public onGizmoMove?: (dx: number, dz: number) => void;
+  public onGizmoRotate?: () => void;
+
+  // Placement Hold-to-Rotate radial 0/90/180/270 compass overlay
+  private holdCompassEl: HTMLDivElement | null = null;
+  private holdCompassPointerEl: SVGGElement | null = null;
+  private holdCompassLabelEl: HTMLSpanElement | null = null;
+  private holdCompassState: { worldPos: THREE.Vector3; quarterTurns: 0 | 1 | 2 | 3 } | null = null;
+
   private pendingWorldSync: ChunkedWorld | null = null;
   private pendingSyncPaintOnly = false;
   private deferredStrokeFinalization = false;
@@ -298,6 +319,83 @@ export class SceneManager {
       this.cursorOverlayEl = overlay;
       this.cursorAnchorEl = overlay.querySelector<HTMLDivElement>('.brush-cursor-anchor');
       this.cursorShapeGroupEl = overlay.querySelector<SVGGElement>('.brush-cursor-shape');
+
+      // In-scene Selection & Manipulation Gizmo overlay (above canvas, below HUD modals/dock)
+      const gizmo = document.createElement('div');
+      gizmo.className = 'selection-gizmo-overlay';
+      gizmo.innerHTML = `
+        <div class="gizmo-ring-anchor">
+          <svg class="gizmo-ring-svg" width="320" height="320" viewBox="-160 -160 320 320">
+            <g class="gizmo-ring-shape">
+              <circle cx="0" cy="0" r="100" fill="rgba(255, 224, 158, 0.1)" stroke="rgba(10, 24, 36, 0.45)" stroke-width="5" vector-effect="non-scaling-stroke" />
+              <circle cx="0" cy="0" r="100" fill="none" stroke="#ffe09e" stroke-width="2.6" vector-effect="non-scaling-stroke" />
+            </g>
+          </svg>
+        </div>
+        <button type="button" class="gizmo-arrow-btn" data-dx="1" data-dz="0" title="Move +X" aria-label="Move East">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 11h10.2l-3.6-3.6L13 6l6 6-6 6-1.4-1.4 3.6-3.6H5z"/></svg>
+        </button>
+        <button type="button" class="gizmo-arrow-btn" data-dx="-1" data-dz="0" title="Move -X" aria-label="Move West">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 11h10.2l-3.6-3.6L13 6l6 6-6 6-1.4-1.4 3.6-3.6H5z"/></svg>
+        </button>
+        <button type="button" class="gizmo-arrow-btn" data-dx="0" data-dz="1" title="Move +Z" aria-label="Move South">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 11h10.2l-3.6-3.6L13 6l6 6-6 6-1.4-1.4 3.6-3.6H5z"/></svg>
+        </button>
+        <button type="button" class="gizmo-arrow-btn" data-dx="0" data-dz="-1" title="Move -Z" aria-label="Move North">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 11h10.2l-3.6-3.6L13 6l6 6-6 6-1.4-1.4 3.6-3.6H5z"/></svg>
+        </button>
+        <button type="button" class="gizmo-rotate-btn" title="Rotate 90°" aria-label="Rotate 90 degrees">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+        </button>
+      `;
+      overlay.insertAdjacentElement('afterend', gizmo);
+      this.gizmoOverlayEl = gizmo;
+      this.gizmoRingAnchorEl = gizmo.querySelector<HTMLDivElement>('.gizmo-ring-anchor');
+      this.gizmoRingShapeEl = gizmo.querySelector<SVGGElement>('.gizmo-ring-shape');
+      this.gizmoRotateEl = gizmo.querySelector<HTMLButtonElement>('.gizmo-rotate-btn');
+      this.gizmoArrowEls = Array.from(gizmo.querySelectorAll<HTMLButtonElement>('.gizmo-arrow-btn')).map((el) => ({
+        el,
+        dx: Number(el.dataset.dx ?? 0),
+        dz: Number(el.dataset.dz ?? 0),
+      }));
+
+      for (const item of this.gizmoArrowEls) {
+        item.el.addEventListener('pointerdown', (e) => e.stopPropagation());
+        item.el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.onGizmoMove?.(item.dx, item.dz);
+        });
+      }
+      if (this.gizmoRotateEl) {
+        this.gizmoRotateEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+        this.gizmoRotateEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.onGizmoRotate?.();
+        });
+      }
+
+      // Placement Hold-to-Rotate radial 0/90/180/270 compass overlay
+      const compass = document.createElement('div');
+      compass.className = 'hold-rotate-compass';
+      compass.setAttribute('aria-hidden', 'true');
+      compass.innerHTML = `
+        <svg class="hold-compass-svg" width="112" height="112" viewBox="-56 -56 112 112">
+          <circle cx="0" cy="0" r="42" fill="rgba(16, 32, 46, 0.42)" stroke="rgba(255, 224, 158, 0.48)" stroke-width="2" />
+          <line x1="0" y1="-48" x2="0" y2="-36" stroke="rgba(255,255,255,0.55)" stroke-width="2" stroke-linecap="round" />
+          <line x1="48" y1="0" x2="36" y2="0" stroke="rgba(255,255,255,0.55)" stroke-width="2" stroke-linecap="round" />
+          <line x1="0" y1="48" x2="0" y2="36" stroke="rgba(255,255,255,0.55)" stroke-width="2" stroke-linecap="round" />
+          <line x1="-48" y1="0" x2="-36" y2="0" stroke="rgba(255,255,255,0.55)" stroke-width="2" stroke-linecap="round" />
+          <g class="hold-compass-pointer">
+            <path d="M 38 0 L 24 -7 L 24 7 Z" fill="#ffe09e" />
+            <circle cx="0" cy="0" r="42" fill="none" stroke="#ffe09e" stroke-width="3" stroke-dasharray="32 232" stroke-dashoffset="16" />
+          </g>
+        </svg>
+        <span class="hold-compass-label">0°</span>
+      `;
+      gizmo.insertAdjacentElement('afterend', compass);
+      this.holdCompassEl = compass;
+      this.holdCompassPointerEl = compass.querySelector<SVGGElement>('.hold-compass-pointer');
+      this.holdCompassLabelEl = compass.querySelector<HTMLSpanElement>('.hold-compass-label');
     }
 
     this.initAmbientLife();
@@ -584,6 +682,8 @@ export class SceneManager {
         true
       );
     }
+    this.updateSelectionGizmoOverlay();
+    this.updateHoldCompassOverlay();
 
     if (this.graphicsQuality === 'high') {
       this.updateSunShadowPosition();
@@ -913,6 +1013,246 @@ export class SceneManager {
     }
   }
 
+  public getEntityAnchorWorldPos(world: ChunkedWorld, entity: PlacedEntity): THREE.Vector3 {
+    const meta = getPrefabMetadata(entity.prefabId);
+    const h = world.getHeight(entity.wx, entity.wz);
+    const w = world.getWaterLevel(entity.wx, entity.wz);
+    const overWater = w > h;
+
+    let baseY = stepsToWorldY(h);
+    if (meta?.isModularTimber && entity.baseYSteps !== undefined) {
+      baseY = stepsToWorldY(entity.baseYSteps);
+    } else if (entity.prefabId === 'lily_pad' || entity.prefabId === 'rowboat') {
+      baseY = overWater ? waterStepsToWorldY(w) + 0.01 : stepsToWorldY(h);
+    } else if (entity.prefabId === 'wood_bridge' || entity.prefabId === 'wooden_pier') {
+      baseY = overWater ? waterStepsToWorldY(w) + 0.04 : stepsToWorldY(h);
+    }
+
+    const offset = meta?.isModularTimber ? BLOCK_WORLD_SIZE : BLOCK_WORLD_SIZE * 0.5;
+    return new THREE.Vector3(cellToWorldX(entity.wx) + offset, baseY, cellToWorldZ(entity.wz) + offset);
+  }
+
+  public getPlacementWorldPos(
+    world: ChunkedWorld,
+    prefabId: string,
+    wx: number,
+    wz: number
+  ): THREE.Vector3 | null {
+    const meta = getPrefabMetadata(prefabId);
+    if (!meta) return null;
+    const resolved = resolvePlacementTarget(world, meta, wx, wz);
+    if (meta.isModularTimber) {
+      return new THREE.Vector3(
+        cellToWorldX(resolved.wx) + BLOCK_WORLD_SIZE,
+        stepsToWorldY(resolved.baseYSteps),
+        cellToWorldZ(resolved.wz) + BLOCK_WORLD_SIZE
+      );
+    }
+    const h = world.getHeight(resolved.wx, resolved.wz);
+    const w = world.getWaterLevel(resolved.wx, resolved.wz);
+    const onWater = w > h && (meta.surfaceRule === 'water_only' || meta.surfaceRule === 'shore_or_shallow');
+    const baseY = onWater ? waterStepsToWorldY(w) + 0.02 : stepsToWorldY(h);
+    return new THREE.Vector3(
+      cellToWorldX(resolved.wx) + BLOCK_WORLD_SIZE * 0.5,
+      baseY,
+      cellToWorldZ(resolved.wz) + BLOCK_WORLD_SIZE * 0.5
+    );
+  }
+
+  public pickPlacedEntityAtNdc(ndcX: number, ndcY: number): PlacedEntity | null {
+    if (this.isArchipelagoMode() || this.pickablePropBatches.length === 0) return null;
+    this.ndcScratch.set(ndcX, ndcY);
+    this.entityRaycaster.setFromCamera(this.ndcScratch, this.camera);
+
+    let closestDist = Infinity;
+    let closestEnt: PlacedEntity | null = null;
+
+    for (const entry of this.pickablePropBatches) {
+      const hits = this.entityRaycaster.intersectObject(entry.mesh, false);
+      if (hits.length > 0 && hits[0].instanceId !== undefined && hits[0].distance < closestDist) {
+        const ent = entry.entities[hits[0].instanceId];
+        if (ent && !ent.autoGenerated) {
+          closestDist = hits[0].distance;
+          closestEnt = ent;
+        }
+      }
+    }
+    return closestEnt;
+  }
+
+  public setSelectedEntity(entity: PlacedEntity | null, world: ChunkedWorld | null = null): void {
+    this.selectedEntity = entity ? { ...entity } : null;
+    this.selectedEntityWorld = entity ? (world ?? this.cachedWorldRef) : null;
+    this.updateSelectionGizmoOverlay();
+  }
+
+  public getSelectedEntity(): PlacedEntity | null {
+    return this.selectedEntity;
+  }
+
+  public updateSelectionGizmoOverlay(): void {
+    if (!this.gizmoOverlayEl) return;
+    if (!this.selectedEntity || !this.selectedEntityWorld || this.isArchipelagoMode()) {
+      this.gizmoOverlayEl.style.display = 'none';
+      return;
+    }
+
+    const w = this.renderer.domElement.clientWidth || window.innerWidth;
+    const h = this.renderer.domElement.clientHeight || window.innerHeight;
+    const anchor = this.getEntityAnchorWorldPos(this.selectedEntityWorld, this.selectedEntity);
+
+    // Project 3D perspective ring around the selected entity's base
+    const meta = getPrefabMetadata(this.selectedEntity.prefabId);
+    const ringR = meta?.isModularTimber
+      ? 0.42
+      : Math.max(0.28, (meta?.clearanceRadiusCells ?? 1) * BLOCK_WORLD_SIZE * 0.72);
+    const baseScreen = this.projectPointToScreen(anchor.x, anchor.y + 0.03, anchor.z, w, h);
+    const pxPlus = this.projectPointToScreen(anchor.x + ringR, anchor.y + 0.03, anchor.z, w, h);
+    const pxMinus = this.projectPointToScreen(anchor.x - ringR, anchor.y + 0.03, anchor.z, w, h);
+    const pzPlus = this.projectPointToScreen(anchor.x, anchor.y + 0.03, anchor.z + ringR, w, h);
+    const pzMinus = this.projectPointToScreen(anchor.x, anchor.y + 0.03, anchor.z - ringR, w, h);
+
+    if (this.gizmoRingAnchorEl && this.gizmoRingShapeEl) {
+      this.gizmoRingAnchorEl.style.transform = `translate3d(${baseScreen.sx.toFixed(1)}px, ${baseScreen.sy.toFixed(1)}px, 0)`;
+      const a = (pxPlus.sx - pxMinus.sx) * 0.005;
+      const b = (pxPlus.sy - pxMinus.sy) * 0.005;
+      const c = (pzPlus.sx - pzMinus.sx) * 0.005;
+      const d = (pzPlus.sy - pzMinus.sy) * 0.005;
+      this.gizmoRingShapeEl.setAttribute(
+        'transform',
+        `matrix(${a.toFixed(4)} ${b.toFixed(4)} ${c.toFixed(4)} ${d.toFixed(4)} 0 0)`
+      );
+    }
+
+    const projectedRingPx = Math.max(
+      Math.hypot(pxPlus.sx - pxMinus.sx, pxPlus.sy - pxMinus.sy) * 0.5,
+      Math.hypot(pzPlus.sx - pzMinus.sx, pzPlus.sy - pzMinus.sy) * 0.5
+    );
+    const arrowDistPx = Math.max(46, Math.min(76, projectedRingPx + 24));
+    const center = this.projectPointToScreen(anchor.x, anchor.y + 0.22, anchor.z, w, h);
+
+    const arrowAngles: number[] = [];
+    for (const item of this.gizmoArrowEls) {
+      const tip = this.projectPointToScreen(
+        anchor.x + item.dx * 0.6,
+        anchor.y + 0.22,
+        anchor.z + item.dz * 0.6,
+        w,
+        h
+      );
+      const vx = tip.sx - center.sx;
+      const vy = tip.sy - center.sy;
+      const len = Math.max(0.001, Math.hypot(vx, vy));
+      const ux = vx / len;
+      const uy = vy / len;
+      const angleRad = Math.atan2(uy, ux);
+      arrowAngles.push(angleRad);
+      const deg = (angleRad * 180) / Math.PI;
+      const bx = center.sx + ux * arrowDistPx;
+      const by = center.sy + uy * arrowDistPx;
+      item.el.style.transform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      const svg = item.el.firstElementChild as HTMLElement | null;
+      if (svg) svg.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+    }
+
+    // Place the Rotate button cleanly along the topmost bisector between the two upper arrows so it never overlaps!
+    if (this.gizmoRotateEl && arrowAngles.length === 4) {
+      const sorted = [...arrowAngles].sort((a, b) => a - b);
+      let bestBisector = -Math.PI / 2;
+      let bestScore = Infinity;
+      for (let i = 0; i < 4; i++) {
+        const a0 = sorted[i];
+        const a1 = i < 3 ? sorted[i + 1] : sorted[0] + Math.PI * 2;
+        const mid = (a0 + a1) * 0.5;
+        // Prefer the bisector closest to straight up (-PI/2)
+        let diff = mid - -Math.PI / 2;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) < bestScore) {
+          bestScore = Math.abs(diff);
+          bestBisector = mid;
+        }
+      }
+      const rotDistPx = arrowDistPx + 12;
+      const rx = center.sx + Math.cos(bestBisector) * rotDistPx;
+      const ry = center.sy + Math.sin(bestBisector) * rotDistPx;
+      this.gizmoRotateEl.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    }
+
+    this.gizmoOverlayEl.style.display = 'block';
+  }
+
+  public setHoldRotateOverlay(worldPos: THREE.Vector3 | null, quarterTurns: 0 | 1 | 2 | 3 = 0): void {
+    this.holdCompassState = worldPos ? { worldPos: worldPos.clone(), quarterTurns } : null;
+    this.updateHoldCompassOverlay();
+  }
+
+  public getBestQuarterTurnTowardScreenPoint(
+    worldPos: THREE.Vector3,
+    clientX: number,
+    clientY: number
+  ): 0 | 1 | 2 | 3 {
+    const w = this.renderer.domElement.clientWidth || window.innerWidth;
+    const h = this.renderer.domElement.clientHeight || window.innerHeight;
+    const center = this.projectPointToScreen(worldPos.x, worldPos.y + 0.16, worldPos.z, w, h);
+    const dx = clientX - center.sx;
+    const dy = clientY - center.sy;
+    const dLen = Math.max(0.001, Math.hypot(dx, dy));
+    const ux = dx / dLen;
+    const uy = dy / dLen;
+
+    let bestQ: 0 | 1 | 2 | 3 = 0;
+    let bestDot = -Infinity;
+    for (let q = 0; q < 4; q++) {
+      const rotY = (q * Math.PI) / 2;
+      const tip = this.projectPointToScreen(
+        worldPos.x + Math.sin(rotY) * 0.7,
+        worldPos.y + 0.16,
+        worldPos.z + Math.cos(rotY) * 0.7,
+        w,
+        h
+      );
+      const tx = tip.sx - center.sx;
+      const ty = tip.sy - center.sy;
+      const tLen = Math.max(0.001, Math.hypot(tx, ty));
+      const dot = (tx / tLen) * ux + (ty / tLen) * uy;
+      if (dot > bestDot) {
+        bestDot = dot;
+        bestQ = q as 0 | 1 | 2 | 3;
+      }
+    }
+    return bestQ;
+  }
+
+  private updateHoldCompassOverlay(): void {
+    if (!this.holdCompassEl) return;
+    if (!this.holdCompassState || this.isArchipelagoMode()) {
+      this.holdCompassEl.style.display = 'none';
+      return;
+    }
+
+    const w = this.renderer.domElement.clientWidth || window.innerWidth;
+    const h = this.renderer.domElement.clientHeight || window.innerHeight;
+    const { worldPos, quarterTurns } = this.holdCompassState;
+    const center = this.projectPointToScreen(worldPos.x, worldPos.y + 0.16, worldPos.z, w, h);
+
+    // Project the piece's actual 3D forward vector (+Z rotated by quarterTurns * 90°) to screen space!
+    const rotY = (quarterTurns * Math.PI) / 2;
+    const fx = Math.sin(rotY);
+    const fz = Math.cos(rotY);
+    const tip = this.projectPointToScreen(worldPos.x + fx * 0.7, worldPos.y + 0.16, worldPos.z + fz * 0.7, w, h);
+    const deg = (Math.atan2(tip.sy - center.sy, tip.sx - center.sx) * 180) / Math.PI;
+
+    this.holdCompassEl.style.transform = `translate3d(${center.sx.toFixed(1)}px, ${center.sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    if (this.holdCompassPointerEl) {
+      this.holdCompassPointerEl.setAttribute('transform', `rotate(${deg.toFixed(1)})`);
+    }
+    if (this.holdCompassLabelEl) {
+      this.holdCompassLabelEl.textContent = `${quarterTurns * 90}°`;
+    }
+    this.holdCompassEl.style.display = 'block';
+  }
+
   private clearChunkMeshes(): void {
     for (const m of this.chunkMeshes.values()) {
       this.chunkGroup.remove(m);
@@ -928,6 +1268,8 @@ export class SceneManager {
   public showArchipelago(islands: ReadonlyArray<SavedIslandRecord>): ArchipelagoIslandMarker[] {
     this.clearPlacementPreview();
     this.hideBrushCursorOverlay();
+    this.setSelectedEntity(null);
+    this.setHoldRotateOverlay(null);
     this.cameraArrivalTween = null;
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -954,6 +1296,8 @@ export class SceneManager {
     this.propScaleMultiplier = 1.0;
     this.clearPlacementPreview();
     this.hideBrushCursorOverlay();
+    this.setSelectedEntity(null);
+    this.setHoldRotateOverlay(null);
 
     this.cameraTarget.set(0, 2.2, 0);
     this.cameraAzimuth = THREE.MathUtils.degToRad(38);
@@ -1100,6 +1444,7 @@ export class SceneManager {
       batch.dispose();
     }
     this.instancedBatches.length = 0;
+    this.pickablePropBatches.length = 0;
     this.rotorBatch = null;
     this.beaconBatch = null;
     this.rotorStates = [];
@@ -1291,6 +1636,7 @@ export class SceneManager {
       instMesh.computeBoundingSphere();
       this.propGroup.add(instMesh);
       this.instancedBatches.push(instMesh);
+      this.pickablePropBatches.push({ mesh: instMesh, entities: list });
     }
 
     if (beaconMatrices.length > 0) {
@@ -1669,6 +2015,8 @@ export class SceneManager {
         true
       );
     }
+    this.updateSelectionGizmoOverlay();
+    this.updateHoldCompassOverlay();
   }
 
   public renderFrame(elapsedSeconds: number): void {
@@ -1797,6 +2145,14 @@ export class SceneManager {
     if (this.cursorOverlayEl) {
       this.cursorOverlayEl.remove();
       this.cursorOverlayEl = null;
+    }
+    if (this.gizmoOverlayEl) {
+      this.gizmoOverlayEl.remove();
+      this.gizmoOverlayEl = null;
+    }
+    if (this.holdCompassEl) {
+      this.holdCompassEl.remove();
+      this.holdCompassEl = null;
     }
   }
 }

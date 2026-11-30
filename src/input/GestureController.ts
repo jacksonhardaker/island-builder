@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 import { CozyAudioEngine } from '../audio/CozyAudioEngine';
 import { CommandHistory, StrokeRecorder } from '../core/tools/CommandHistory';
-import { canPlacePrefabAt, placePrefabCommand } from '../core/tools/PlacementController';
+import {
+  canPlacePrefabAt,
+  movePlacedEntityCommand,
+  placePrefabCommand,
+  rotatePlacedEntityCommand,
+} from '../core/tools/PlacementController';
 import { SculptToolId, TerrainBrushSession } from '../core/tools/TerrainSculptor';
 import { ChunkedWorld } from '../core/world/ChunkedWorld';
+import { PlacedEntity } from '../core/world/types';
 import { getPrefabMetadata } from '../render/prefabs/PrefabCatalog';
 import { SceneManager } from '../render/SceneManager';
 
@@ -15,6 +21,18 @@ interface ActivePointer {
   y: number;
 }
 
+interface PendingPlacementState {
+  prefabId: string;
+  wx: number;
+  wz: number;
+  isFlora: boolean;
+  worldAnchor: THREE.Vector3;
+  activeQuarterTurns: 0 | 1 | 2 | 3;
+  holdActive: boolean;
+}
+
+const HOLD_ROTATE_DELAY_MS = 220;
+
 export class GestureController {
   private readonly canvas: HTMLCanvasElement;
   private world: ChunkedWorld;
@@ -24,21 +42,25 @@ export class GestureController {
   private readonly onWorldChanged: () => void;
 
   public archipelagoMode = false;
-  public mode: 'viewport' | 'brush' | 'place_prefab' = 'viewport';
+  public mode: 'viewport' | 'brush' | 'place_prefab' | 'select' = 'viewport';
   public viewportMode: ViewportControlMode = 'orbit';
   public activeTool: SculptToolId = 'raise';
   public activePrefabId: string | null = null;
   public placementRotation: 0 | 1 | 2 | 3 = 0;
   public brushRadius = 6;
   public onSelectArchipelagoIsland?: (slotId: string) => void;
+  public onSelectionChanged?: (entity: PlacedEntity | null) => void;
 
   private pointers = new Map<number, ActivePointer>();
   private activeBrushSession: TerrainBrushSession | null = null;
   private activeFloraScatterRecorder: StrokeRecorder | null = null;
+  private pendingPlacement: PendingPlacementState | null = null;
+  private holdRotateTimer: number | null = null;
+  private pendingSelectTap = false;
+  private selectedEntity: PlacedEntity | null = null;
   private brushStartTimeMs = 0;
   private downPos = { x: 0, y: 0 };
   private draggedFar = false;
-  private pendingBuildingTap = false;
   private singleOrbitMode = false;
   private singlePanMode = false;
   private singleZoomMode = false;
@@ -65,6 +87,9 @@ export class GestureController {
     this.audio = params.audio;
     this.onWorldChanged = params.onWorldChanged;
 
+    this.sceneManager.onGizmoMove = (dx, dz) => this.nudgeSelectedEntity(dx, dz);
+    this.sceneManager.onGizmoRotate = () => this.rotateSelectedEntity();
+
     this.bindEvents();
   }
 
@@ -72,11 +97,69 @@ export class GestureController {
     this.world = newWorld;
     this.activeBrushSession = null;
     this.activeFloraScatterRecorder = null;
+    this.cancelPendingPlacement();
+    this.selectEntity(null);
     this.sceneManager.clearPlacementPreview();
     this.sceneManager.setBrushCursor(null, null, this.world, this.brushRadius);
   }
 
+  public selectEntity(entity: PlacedEntity | null): void {
+    this.selectedEntity = entity ? { ...entity } : null;
+    this.sceneManager.setSelectedEntity(this.selectedEntity, this.world);
+    this.onSelectionChanged?.(this.selectedEntity);
+  }
+
+  public getSelectedEntity(): PlacedEntity | null {
+    return this.selectedEntity;
+  }
+
+  public reconcileSelectionAfterWorldChange(): void {
+    if (!this.selectedEntity) return;
+    const match = this.world.getAllEntities().find((e) => e.id === this.selectedEntity!.id) ?? null;
+    this.selectEntity(match);
+  }
+
+  public nudgeSelectedEntity(dx: number, dz: number): boolean {
+    if (!this.selectedEntity) return false;
+    const result = movePlacedEntityCommand(this.world, this.selectedEntity, dx, dz);
+    if (!result) {
+      this.audio.playSculptNote(10, 'smooth');
+      return false;
+    }
+    this.history.push(result.command);
+    this.sceneManager.syncWorld(this.world);
+    this.selectEntity(result.movedEntity);
+    this.audio.playSculptNote(24, 'land');
+    this.onWorldChanged();
+    return true;
+  }
+
+  public rotateSelectedEntity(): boolean {
+    if (!this.selectedEntity) return false;
+    const result = rotatePlacedEntityCommand(this.world, this.selectedEntity, 1);
+    if (!result) return false;
+    this.history.push(result.command);
+    this.sceneManager.syncWorld(this.world);
+    this.selectEntity(result.updatedEntity);
+    this.audio.playSculptNote(28, 'smooth');
+    this.onWorldChanged();
+    return true;
+  }
+
+  private cancelPendingPlacement(): void {
+    if (this.holdRotateTimer !== null) {
+      window.clearTimeout(this.holdRotateTimer);
+      this.holdRotateTimer = null;
+    }
+    this.pendingPlacement = null;
+    this.sceneManager.setHoldRotateOverlay(null);
+  }
+
   public rotatePlacementClockwise(): 0 | 1 | 2 | 3 {
+    if (this.mode === 'select' && this.selectedEntity) {
+      this.rotateSelectedEntity();
+      return this.selectedEntity.rotationQuarterTurns;
+    }
     this.placementRotation = ((this.placementRotation + 1) % 4) as 0 | 1 | 2 | 3;
     if (this.mode === 'place_prefab' && this.activePrefabId && this.lastHoveredCell) {
       this.sceneManager.setPlacementPreview(
@@ -122,7 +205,8 @@ export class GestureController {
         this.downPos = { x: e.clientX, y: e.clientY };
         this.lastSinglePos = { x: e.clientX, y: e.clientY };
         this.draggedFar = false;
-        this.pendingBuildingTap = false;
+        this.pendingSelectTap = false;
+        this.cancelPendingPlacement();
         this.suppressSingleUntilAllUp = false;
 
         const isRightOrMiddle = e.button === 2 || e.button === 1;
@@ -152,6 +236,16 @@ export class GestureController {
           return;
         }
 
+        if (this.mode === 'select') {
+          this.pendingSelectTap = true;
+          this.singleOrbitMode = false;
+          this.singlePanMode = false;
+          this.singleZoomMode = false;
+          this.sceneManager.setBrushCursor(null, null, this.world, this.brushRadius);
+          this.sceneManager.clearPlacementPreview();
+          return;
+        }
+
         const ndc = this.toNdc(e.clientX, e.clientY);
         const activeMeta =
           this.mode === 'place_prefab' && this.activePrefabId ? getPrefabMetadata(this.activePrefabId) : undefined;
@@ -164,23 +258,34 @@ export class GestureController {
           return;
         }
 
-        if (this.mode === 'place_prefab' && this.activePrefabId) {
-          const meta = getPrefabMetadata(this.activePrefabId);
-          if (meta?.category === 'flora') {
-            // Dragging flora scatters spaced trees/flowers smoothly in one undoable stroke!
-            this.brushStartTimeMs = performance.now();
-            this.activeFloraScatterRecorder = new StrokeRecorder(this.world, `scatter_${meta.id}`);
-            this.tryScatterFloraAt(picked.wx, picked.wz);
-          } else {
-            // Buildings & watercraft: tap places cleanly; dragging orbits camera so you never stamp buildings by accident!
-            this.pendingBuildingTap = true;
-            this.sceneManager.setPlacementPreview(
-              this.activePrefabId,
-              picked.wx,
-              picked.wz,
-              this.placementRotation,
-              this.world
-            );
+        if (this.mode === 'place_prefab' && this.activePrefabId && activeMeta) {
+          const anchor = this.sceneManager.getPlacementWorldPos(this.world, this.activePrefabId, picked.wx, picked.wz);
+          this.sceneManager.setPlacementPreview(
+            this.activePrefabId,
+            picked.wx,
+            picked.wz,
+            this.placementRotation,
+            this.world
+          );
+          if (anchor) {
+            const state: PendingPlacementState = {
+              prefabId: this.activePrefabId,
+              wx: picked.wx,
+              wz: picked.wz,
+              isFlora: activeMeta.category === 'flora',
+              worldAnchor: anchor,
+              activeQuarterTurns: this.placementRotation,
+              holdActive: false,
+            };
+            this.pendingPlacement = state;
+            this.holdRotateTimer = window.setTimeout(() => {
+              this.holdRotateTimer = null;
+              if (this.pendingPlacement === state && this.pointers.size === 1 && !this.draggedFar) {
+                state.holdActive = true;
+                this.sceneManager.setHoldRotateOverlay(state.worldAnchor, state.activeQuarterTurns);
+                this.audio.playSculptNote(24, 'smooth');
+              }
+            }, HOLD_ROTATE_DELAY_MS);
           }
           return;
         }
@@ -195,7 +300,8 @@ export class GestureController {
         });
         this.applyBrushAtPoint(e.clientX, e.clientY, true);
       } else if (this.pointers.size === 2) {
-        this.pendingBuildingTap = false;
+        this.pendingSelectTap = false;
+        this.cancelPendingPlacement();
         this.suppressSingleUntilAllUp = true;
         this.cancelOrCommitActiveStrokeOnPinch();
         this.singleOrbitMode = false;
@@ -205,7 +311,8 @@ export class GestureController {
         this.sceneManager.clearPlacementPreview();
         this.captureTwoFingerBaseline();
       } else if (this.pointers.size >= 3) {
-        this.pendingBuildingTap = false;
+        this.pendingSelectTap = false;
+        this.cancelPendingPlacement();
         this.suppressSingleUntilAllUp = true;
         this.cancelOrCommitActiveStrokeOnPinch();
         this.singleOrbitMode = false;
@@ -243,6 +350,16 @@ export class GestureController {
         return;
       }
 
+      if (this.mode === 'select') {
+        const ndc = this.toNdc(clientX, clientY);
+        const hitEnt = this.sceneManager.pickPlacedEntityAtNdc(ndc.x, ndc.y);
+        this.canvas.style.cursor = hitEnt ? 'pointer' : 'default';
+        this.sceneManager.clearPlacementPreview();
+        this.sceneManager.setBrushCursorWorld(null, null, this.world, this.brushRadius);
+        return;
+      }
+
+      this.canvas.style.cursor = 'default';
       const ndc = this.toNdc(clientX, clientY);
       const activeMeta =
         this.mode === 'place_prefab' && this.activePrefabId ? getPrefabMetadata(this.activePrefabId) : undefined;
@@ -322,12 +439,47 @@ export class GestureController {
         const dy = p.y - this.lastSinglePos.y;
         this.lastSinglePos = { x: p.x, y: p.y };
 
+        if (this.pendingPlacement?.holdActive) {
+          if (Math.hypot(p.x - this.downPos.x, p.y - this.downPos.y) >= 16) {
+            const nextQ = this.sceneManager.getBestQuarterTurnTowardScreenPoint(
+              this.pendingPlacement.worldAnchor,
+              p.x,
+              p.y
+            );
+            if (nextQ !== this.pendingPlacement.activeQuarterTurns) {
+              this.pendingPlacement.activeQuarterTurns = nextQ;
+              this.sceneManager.setPlacementPreview(
+                this.pendingPlacement.prefabId,
+                this.pendingPlacement.wx,
+                this.pendingPlacement.wz,
+                nextQ,
+                this.world
+              );
+              this.sceneManager.setHoldRotateOverlay(this.pendingPlacement.worldAnchor, nextQ);
+              this.audio.playSculptNote(20 + nextQ * 3, 'smooth');
+            }
+          }
+          return;
+        }
+
         if (Math.hypot(p.x - this.downPos.x, p.y - this.downPos.y) > 9) {
           this.draggedFar = true;
-          if (this.pendingBuildingTap) {
-            this.pendingBuildingTap = false;
+          if (this.pendingSelectTap) {
+            this.pendingSelectTap = false;
             this.singleOrbitMode = true;
-            this.sceneManager.clearPlacementPreview();
+          }
+          if (this.pendingPlacement && !this.pendingPlacement.holdActive) {
+            const pp = this.pendingPlacement;
+            this.cancelPendingPlacement();
+            if (pp.isFlora) {
+              // Fast drag in flora mode scatters trees/flowers using the current default rotation!
+              this.brushStartTimeMs = performance.now();
+              this.activeFloraScatterRecorder = new StrokeRecorder(this.world, `scatter_${pp.prefabId}`);
+              this.tryScatterFloraAt(pp.wx, pp.wz);
+            } else {
+              this.singleOrbitMode = true;
+              this.sceneManager.clearPlacementPreview();
+            }
           }
         }
 
@@ -370,28 +522,44 @@ export class GestureController {
       }
 
       if (this.pointers.size === 0) {
-        if (this.pendingBuildingTap && !this.draggedFar && this.mode === 'place_prefab' && this.activePrefabId) {
+        if (this.pendingSelectTap && !this.draggedFar && e.type === 'pointerup' && this.mode === 'select') {
           const ndc = this.toNdc(e.clientX, e.clientY);
-          const meta = getPrefabMetadata(this.activePrefabId);
-          const picked = this.sceneManager.pickWorldCell(ndc.x, ndc.y, this.world, Boolean(meta?.isModularTimber));
-          if (picked) {
-            const cmd = placePrefabCommand(
-              this.world,
-              this.activePrefabId,
-              picked.wx,
-              picked.wz,
-              this.placementRotation
-            );
-            if (cmd) {
-              this.history.push(cmd);
-              this.sceneManager.syncWorld(this.world);
-              const meta = getPrefabMetadata(this.activePrefabId);
-              this.audio.playPlacePropNote(meta?.surfaceRule === 'water_only');
-              this.onWorldChanged();
-            }
+          const hit = this.sceneManager.pickPlacedEntityAtNdc(ndc.x, ndc.y);
+          if (hit && this.selectedEntity && hit.id === this.selectedEntity.id) {
+            // Clicking the already-selected element deselects it
+            this.selectEntity(null);
+            this.audio.playSculptNote(18, 'smooth');
+          } else if (hit) {
+            this.selectEntity(hit);
+            this.audio.playSculptNote(26, 'smooth');
+          } else {
+            this.selectEntity(null);
           }
         }
-        this.pendingBuildingTap = false;
+        this.pendingSelectTap = false;
+
+        if (this.pendingPlacement && e.type === 'pointerup') {
+          const pp = this.pendingPlacement;
+          this.cancelPendingPlacement();
+          // Save the final chosen rotation as the new default rotation for subsequent placements!
+          this.placementRotation = pp.activeQuarterTurns;
+          const cmd = placePrefabCommand(
+            this.world,
+            pp.prefabId,
+            pp.wx,
+            pp.wz,
+            this.placementRotation
+          );
+          if (cmd) {
+            this.history.push(cmd);
+            this.sceneManager.syncWorld(this.world);
+            const meta = getPrefabMetadata(pp.prefabId);
+            this.audio.playPlacePropNote(meta?.surfaceRule === 'water_only');
+            this.onWorldChanged();
+          }
+        } else {
+          this.cancelPendingPlacement();
+        }
 
         if (this.activeFloraScatterRecorder) {
           const cmd = this.activeFloraScatterRecorder.finalize();
@@ -453,14 +621,13 @@ export class GestureController {
     if (!meta || !canPlacePrefabAt(this.world, meta, wx, wz)) return;
 
     this.activeFloraScatterRecorder.recordEntityBefore(wx, wz);
-    const rot = (((wx * 31 + wz * 17) & 3) as 0 | 1 | 2 | 3);
     const scaleSeed = (((wx * 73856093) ^ (wz * 19349663)) >>> 0) / 4294967295;
     this.world.setEntityAt({
       id: `flora_${Date.now()}_${wx}_${wz}`,
       prefabId: meta.id,
       wx,
       wz,
-      rotationQuarterTurns: rot,
+      rotationQuarterTurns: this.placementRotation,
       scaleSeed,
     });
     this.sceneManager.syncWorld(this.world);
