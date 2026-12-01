@@ -1,3 +1,4 @@
+import { DEFAULT_MATERIAL_PACK_ID, MaterialPackId } from '../packs/MaterialPackCatalog';
 import { getPrefabMetadata, PrefabMetadata } from '../../render/prefabs/PrefabCatalog';
 import { ChunkedWorld } from '../world/ChunkedWorld';
 import { MAX_STACK_LEVEL } from '../world/IslandChunk';
@@ -231,7 +232,8 @@ export function placePrefabCommand(
   prefabId: string,
   rawWx: number,
   rawWz: number,
-  rotationQuarterTurns: 0 | 1 | 2 | 3
+  rotationQuarterTurns: 0 | 1 | 2 | 3,
+  materialPackId?: MaterialPackId
 ): WorldCommand | null {
   const meta = getPrefabMetadata(prefabId);
   if (!meta) return null;
@@ -292,6 +294,10 @@ export function placePrefabCommand(
     scaleSeed: seed,
     stackLevel,
     baseYSteps: meta.isModularTimber ? baseYSteps : undefined,
+    materialPackId:
+      meta.isModularTimber && materialPackId && materialPackId !== DEFAULT_MATERIAL_PACK_ID
+        ? materialPackId
+        : undefined,
   });
 
   return recorder.finalize();

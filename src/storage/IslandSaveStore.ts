@@ -15,6 +15,8 @@ export interface SavedIslandRecord {
 export interface ArchipelagoMeta {
   highestUnlockedTier: number;
   sandboxMode: boolean;
+  unlockedPackIds?: string[];
+  purchasedPackIds?: string[];
 }
 
 export const DEFAULT_SLOTS: ReadonlyArray<{ slotId: string; name: string; defaultSeed: number }> = [
@@ -111,12 +113,23 @@ export class IslandSaveStore {
               ? Math.max(0, Math.min(4, Math.floor(parsed.highestUnlockedTier)))
               : 0,
           sandboxMode: Boolean(parsed.sandboxMode),
+          unlockedPackIds: Array.isArray(parsed.unlockedPackIds)
+            ? parsed.unlockedPackIds.filter((x): x is string => typeof x === 'string')
+            : ['cedar_wood'],
+          purchasedPackIds: Array.isArray(parsed.purchasedPackIds)
+            ? parsed.purchasedPackIds.filter((x): x is string => typeof x === 'string')
+            : [],
         };
       }
     } catch {
       // ignore
     }
-    return { highestUnlockedTier: 0, sandboxMode: false };
+    return {
+      highestUnlockedTier: 0,
+      sandboxMode: false,
+      unlockedPackIds: ['cedar_wood'],
+      purchasedPackIds: [],
+    };
   }
 
   public saveArchipelagoMeta(meta: ArchipelagoMeta): void {
@@ -125,6 +138,12 @@ export class IslandSaveStore {
       JSON.stringify({
         highestUnlockedTier: Math.max(0, Math.min(4, Math.floor(meta.highestUnlockedTier))),
         sandboxMode: Boolean(meta.sandboxMode),
+        unlockedPackIds: Array.isArray(meta.unlockedPackIds)
+          ? Array.from(new Set(['cedar_wood', ...meta.unlockedPackIds]))
+          : ['cedar_wood'],
+        purchasedPackIds: Array.isArray(meta.purchasedPackIds)
+          ? Array.from(new Set(meta.purchasedPackIds))
+          : [],
       })
     );
   }

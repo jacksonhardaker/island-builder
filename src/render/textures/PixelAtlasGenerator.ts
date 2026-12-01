@@ -2,9 +2,9 @@ import * as THREE from 'three';
 
 export const TILE_PX = 64; // 64x64 texels per tile (16x higher area fidelity than 16x16!)
 export const ATLAS_COLS = 8;
-export const ATLAS_ROWS = 4;
+export const ATLAS_ROWS = 8;
 export const ATLAS_WIDTH = TILE_PX * ATLAS_COLS; // 512
-export const ATLAS_HEIGHT = TILE_PX * ATLAS_ROWS; // 256
+export const ATLAS_HEIGHT = TILE_PX * ATLAS_ROWS; // 512
 
 export enum AtlasTile {
   SandTop = 0,
@@ -42,6 +42,46 @@ export enum AtlasTile {
   CoralFish = 29,
   VillagerSkin = 30,
   VillagerCloth = 31,
+
+  // Row 4: Whitewash & Terracotta + Weathered Driftwood
+  WhitewashWall = 32,
+  WhitewashWindow = 33,
+  WhitewashDoor = 34,
+  TerracottaBarrelRoof = 35,
+  DriftwoodWall = 36,
+  DriftwoodWindow = 37,
+  DriftwoodDoor = 38,
+  DriftwoodRoof = 39,
+
+  // Row 5: Island Limestone + Red Clay Brick
+  LimestoneWall = 40,
+  LimestoneWindow = 41,
+  LimestoneDoor = 42,
+  SlateShingleRoof = 43,
+  BrickWall = 44,
+  BrickWindow = 45,
+  BrickDoor = 46,
+  CharcoalSlateRoof = 47,
+
+  // Row 6: Bamboo & Palm Thatch + Shoji & Charred Cedar
+  BambooWall = 48,
+  BambooWindow = 49,
+  BambooDoor = 50,
+  PalmThatchRoof = 51,
+  ShojiWall = 52,
+  ShojiWindow = 53,
+  ShojiDoor = 54,
+  CharredTileRoof = 55,
+
+  // Row 7: Volcanic Basalt & Copper + Nordic Painted Timber
+  BasaltWall = 56,
+  BasaltWindow = 57,
+  BasaltDoor = 58,
+  VerdigrisCopperRoof = 59,
+  NordicWall = 60,
+  NordicWindow = 61,
+  NordicDoor = 62,
+  DarkPineRoof = 63,
 }
 
 export interface TileUVRect {
@@ -508,6 +548,372 @@ export function createPixelAtlasTexture(): THREE.DataTexture {
         [Math.round(clothBase[0] * weave), Math.round(clothBase[1] * weave), Math.round(clothBase[2] * weave)],
         1
       );
+    }
+  }
+
+  // Helper to stamp a cozy framed window & doorway onto any pack's wall pixel
+  const paintWindowAndDoor = (
+    winTile: AtlasTile,
+    doorTile: AtlasTile,
+    x: number,
+    y: number,
+    wallRgb: [number, number, number],
+    frameHex: string,
+    sillHex: string,
+    doorPanelHex: string,
+    doorGrooveHex: string,
+    glowBotHex = '#ffd166',
+    glowTopHex = '#fff2bd',
+    latchHex = '#f4c552'
+  ) => {
+    const inWin = x >= 15 && x <= 48 && y >= 14 && y <= 46;
+    const winMullion = (x >= 30 && x <= 33) || (y >= 29 && y <= 32);
+    const winFrame = inWin && (x <= 18 || x >= 45 || y <= 17 || y >= 43 || winMullion);
+    const winSill = x >= 12 && x <= 51 && y >= 47 && y <= 51;
+    if (winSill) {
+      setHex(winTile, x, y, sillHex, 2);
+    } else if (winFrame) {
+      setHex(winTile, x, y, frameHex, 2);
+    } else if (inWin) {
+      const glow = mixRgb(hexToRgb(glowBotHex), hexToRgb(glowTopHex), (64 - y) / 64);
+      setRgb(winTile, x, y, glow, 2);
+    } else {
+      setRgb(winTile, x, y, wallRgb, 2);
+    }
+
+    const inDoor = x >= 16 && x <= 47 && y >= 10;
+    const doorFrame = inDoor && (x <= 19 || x >= 44 || y <= 13);
+    const doorLatch = x >= 39 && x <= 41 && y >= 35 && y <= 38;
+    const doorPlankGroove = inDoor && (x === 26 || x === 32 || x === 38);
+    if (doorLatch) {
+      setHex(doorTile, x, y, latchHex, 1);
+    } else if (doorFrame) {
+      setHex(doorTile, x, y, frameHex, 2);
+    } else if (inDoor) {
+      setHex(doorTile, x, y, doorPlankGroove ? doorGrooveHex : doorPanelHex, 2);
+    } else {
+      setRgb(doorTile, x, y, wallRgb, 2);
+    }
+  };
+
+  // Row 4A (32..35): Whitewash & Terracotta (Mediterranean)
+  for (let y = 0; y < TILE_PX; y++) {
+    for (let x = 0; x < TILE_PX; x++) {
+      const plaster = tileableNoise(x, y, 8, 501) * 0.7 + tileableNoise(x, y, 16, 509) * 0.3;
+      const isBasePlinth = y >= 58;
+      const wallRgb = isBasePlinth
+        ? mixRgb(hexToRgb('#cfc5b4'), hexToRgb('#ddd5c6'), plaster)
+        : mixRgb(hexToRgb('#e5ded0'), hexToRgb('#f4efe4'), plaster);
+      setRgb(AtlasTile.WhitewashWall, x, y, wallRgb, 2);
+      paintWindowAndDoor(
+        AtlasTile.WhitewashWindow,
+        AtlasTile.WhitewashDoor,
+        x,
+        y,
+        wallRgb,
+        '#3f7499',
+        '#d4cab8',
+        '#4e87ad',
+        '#396787',
+        '#ffd678',
+        '#fff5cc'
+      );
+
+      // Curved terracotta barrel tiles
+      const colSpan = x % 12;
+      const rowSpan = y % 16;
+      const ridge = colSpan === 0 || colSpan === 11;
+      const lip = rowSpan === 0 || rowSpan === 1;
+      const nClay = tileableNoise(x, y, 8, 521);
+      const roofRgb = lip
+        ? hexToRgb('#8a3c24')
+        : ridge
+        ? hexToRgb('#a84d30')
+        : mixRgb(hexToRgb('#c45f3d'), hexToRgb('#de7a54'), nClay);
+      setRgb(AtlasTile.TerracottaBarrelRoof, x, y, roofRgb, 3);
+    }
+  }
+
+  // Row 4B (36..39): Weathered Driftwood (Coastal Pier)
+  for (let y = 0; y < TILE_PX; y++) {
+    const plankIdx = Math.floor(y / 8);
+    const localY = y % 8;
+    const buttJointX = (plankIdx * 19 + 7) % TILE_PX;
+    const course = Math.floor(y / 8);
+    const shift = (course % 2) * 6;
+    for (let x = 0; x < TILE_PX; x++) {
+      const grain = tileableNoise(x * 0.5, y * 2.0, 10, 541);
+      const isSeam = localY === 0 || (Math.abs(x - buttJointX) <= 0 && localY < 7);
+      const isTrim = x <= 2 || x >= 61;
+      const wallRgb = isTrim
+        ? hexToRgb('#6d685e')
+        : isSeam
+        ? hexToRgb('#7a756b')
+        : mixRgb(hexToRgb('#9d978b'), hexToRgb('#bbb5a8'), grain);
+      setRgb(AtlasTile.DriftwoodWall, x, y, wallRgb, 2);
+      paintWindowAndDoor(
+        AtlasTile.DriftwoodWindow,
+        AtlasTile.DriftwoodDoor,
+        x,
+        y,
+        wallRgb,
+        '#625e55',
+        '#757065',
+        '#898478',
+        '#6c685e'
+      );
+
+      const localX = (x + shift) % 12;
+      const tone = tileableNoise(x, y, 8, 557);
+      const roofRgb =
+        localY === 0
+          ? hexToRgb('#5d5a52')
+          : localX === 0
+          ? hexToRgb('#706c63')
+          : mixRgb(hexToRgb('#8b867b'), hexToRgb('#a6a094'), tone);
+      setRgb(AtlasTile.DriftwoodRoof, x, y, roofRgb, 3);
+    }
+  }
+
+  // Row 5A (40..43): Island Limestone (Highland Masonry)
+  for (let y = 0; y < TILE_PX; y++) {
+    const rowIdx = Math.floor(y / 12);
+    const localY = y % 12;
+    const rowOff = (rowIdx % 2) * 10;
+    const shCourse = Math.floor(y / 8);
+    const shLocalY = y % 8;
+    const shShift = (shCourse % 2) * 6;
+    for (let x = 0; x < TILE_PX; x++) {
+      const localX = (x + rowOff) % 20;
+      const mortar = localY === 0 || localX === 0;
+      const blockSeed = (rowIdx * 13 + Math.floor((x + rowOff) / 20) * 7) % 11;
+      const stoneVar = tileableNoise(x, y, 10, 571) * 0.6 + (blockSeed / 11) * 0.4;
+      const wallRgb = mortar
+        ? hexToRgb('#9c9380')
+        : mixRgb(hexToRgb('#cbc1aa'), hexToRgb('#e2dac6'), stoneVar);
+      setRgb(AtlasTile.LimestoneWall, x, y, wallRgb, 2);
+      paintWindowAndDoor(
+        AtlasTile.LimestoneWindow,
+        AtlasTile.LimestoneDoor,
+        x,
+        y,
+        wallRgb,
+        '#7b7364',
+        '#9c9380',
+        '#6d5039',
+        '#543c29'
+      );
+
+      const shLocalX = (x + shShift) % 12;
+      const tone = tileableNoise(x, y, 8, 587);
+      const roofRgb =
+        shLocalY === 0
+          ? hexToRgb('#3d4852')
+          : shLocalX === 0
+          ? hexToRgb('#4a5763')
+          : mixRgb(hexToRgb('#596774'), hexToRgb('#728290'), tone);
+      setRgb(AtlasTile.SlateShingleRoof, x, y, roofRgb, 3);
+    }
+  }
+
+  // Row 5B (44..47): Red Clay Brick (Harbor Town)
+  for (let y = 0; y < TILE_PX; y++) {
+    const rowIdx = Math.floor(y / 8);
+    const localY = y % 8;
+    const rowOff = (rowIdx % 2) * 8;
+    const shCourse = Math.floor(y / 8);
+    const shShift = (shCourse % 2) * 6;
+    for (let x = 0; x < TILE_PX; x++) {
+      const localX = (x + rowOff) % 16;
+      const isQuoin = (x <= 4 || x >= 59) && rowIdx % 2 === 0;
+      const mortar = localY === 0 || localX === 0;
+      const brickNoise = tileableNoise(x, y, 12, 601);
+      const wallRgb = isQuoin
+        ? mixRgb(hexToRgb('#cfc2a8'), hexToRgb('#dfd3bc'), brickNoise)
+        : mortar
+        ? hexToRgb('#c9beab')
+        : mixRgb(hexToRgb('#994333'), hexToRgb('#bd5944'), brickNoise);
+      setRgb(AtlasTile.BrickWall, x, y, wallRgb, 2);
+      paintWindowAndDoor(
+        AtlasTile.BrickWindow,
+        AtlasTile.BrickDoor,
+        x,
+        y,
+        wallRgb,
+        '#dcd3c2',
+        '#bfb49e',
+        '#5e3b27',
+        '#472c1c'
+      );
+
+      const shLocalX = (x + shShift) % 12;
+      const tone = tileableNoise(x, y, 8, 617);
+      const roofRgb =
+        localY === 0
+          ? hexToRgb('#2a3038')
+          : shLocalX === 0
+          ? hexToRgb('#363d47')
+          : mixRgb(hexToRgb('#424a56'), hexToRgb('#586270'), tone);
+      setRgb(AtlasTile.CharcoalSlateRoof, x, y, roofRgb, 3);
+    }
+  }
+
+  // Row 6A (48..51): Bamboo & Palm Thatch (Tropical Tiki)
+  for (let y = 0; y < TILE_PX; y++) {
+    const nodeRing = y % 16 === 0 || y % 16 === 1;
+    const thatchTier = y % 10;
+    for (let x = 0; x < TILE_PX; x++) {
+      const stalkX = x % 8;
+      const stalkGap = stalkX === 0;
+      const bambooNoise = tileableNoise(x * 2, y * 0.5, 10, 631);
+      const wallRgb = stalkGap
+        ? hexToRgb('#7d6332')
+        : nodeRing
+        ? hexToRgb('#94773d')
+        : mixRgb(hexToRgb('#bfa15b'), hexToRgb('#d9be76'), bambooNoise);
+      setRgb(AtlasTile.BambooWall, x, y, wallRgb, 2);
+      paintWindowAndDoor(
+        AtlasTile.BambooWindow,
+        AtlasTile.BambooDoor,
+        x,
+        y,
+        wallRgb,
+        '#75592b',
+        '#8f6f39',
+        '#9c7c41',
+        '#7d6130'
+      );
+
+      // Layered woven palm thatch
+      const reedStreak = ((x + Math.floor(y / 10) * 3) % 4) === 0;
+      const thatchNoise = tileableNoise(x * 2, y, 12, 647);
+      const roofRgb =
+        thatchTier === 9
+          ? hexToRgb('#7a5b28')
+          : reedStreak
+          ? mixRgb(hexToRgb('#9c7736'), hexToRgb('#b38b42'), thatchNoise)
+          : mixRgb(hexToRgb('#ba9247'), hexToRgb('#d4ad5d'), thatchNoise);
+      setRgb(AtlasTile.PalmThatchRoof, x, y, roofRgb, 3);
+    }
+  }
+
+  // Row 6B (52..55): Shoji & Charred Cedar (Japanese Sanctuary)
+  for (let y = 0; y < TILE_PX; y++) {
+    const shojiHoriz = y <= 3 || y >= 60 || y % 16 === 0 || y % 16 === 1;
+    const tileRow = y % 12;
+    for (let x = 0; x < TILE_PX; x++) {
+      const shojiVert = x <= 3 || x >= 60 || x % 16 === 0 || x % 16 === 1;
+      const paperGrain = tileableNoise(x, y, 8, 661);
+      const isFrame = shojiHoriz || shojiVert;
+      const wallRgb = isFrame
+        ? mixRgb(hexToRgb('#2d2826'), hexToRgb('#3f3835'), paperGrain)
+        : mixRgb(hexToRgb('#e8dec4'), hexToRgb('#f5edd6'), paperGrain);
+      setRgb(AtlasTile.ShojiWall, x, y, wallRgb, 2);
+
+      // Backlit warm shoji window & sliding shoji door
+      paintWindowAndDoor(
+        AtlasTile.ShojiWindow,
+        AtlasTile.ShojiDoor,
+        x,
+        y,
+        wallRgb,
+        '#2b2624',
+        '#38322f',
+        '#ebe0c5',
+        '#3a3431',
+        '#ffdf85',
+        '#fff6d6',
+        '#3a3431'
+      );
+
+      // Curved dark ceramic kawara roof tiles
+      const col = x % 10;
+      const nKawara = tileableNoise(x, y, 8, 677);
+      const roofRgb =
+        tileRow === 0
+          ? hexToRgb('#1e2329')
+          : col === 0
+          ? hexToRgb('#282e36')
+          : mixRgb(hexToRgb('#323a44'), hexToRgb('#46505d'), nKawara);
+      setRgb(AtlasTile.CharredTileRoof, x, y, roofRgb, 3);
+    }
+  }
+
+  // Row 7A (56..59): Volcanic Basalt & Copper (Lighthouse Forge)
+  for (let y = 0; y < TILE_PX; y++) {
+    const rowIdx = Math.floor(y / 12);
+    const localY = y % 12;
+    const rowOff = (rowIdx % 2) * 8;
+    for (let x = 0; x < TILE_PX; x++) {
+      const localX = (x + rowOff) % 16;
+      const joint = localY === 0 || localX === 0;
+      const nStone = tileableNoise(x, y, 12, 701);
+      const wallRgb = joint
+        ? hexToRgb('#2b2d32')
+        : mixRgb(hexToRgb('#44474e'), hexToRgb('#5c6068'), nStone);
+      setRgb(AtlasTile.BasaltWall, x, y, wallRgb, 2);
+      paintWindowAndDoor(
+        AtlasTile.BasaltWindow,
+        AtlasTile.BasaltDoor,
+        x,
+        y,
+        wallRgb,
+        '#25272b',
+        '#383b42',
+        '#3d332c',
+        '#2a221d',
+        '#ffb84d',
+        '#ffe59e'
+      );
+
+      // Standing-seam patinated verdigris copper roof
+      const seam = x % 12 === 0 || x % 12 === 1;
+      const patina = tileableNoise(x, y, 8, 719);
+      const roofRgb = seam
+        ? hexToRgb('#346e60')
+        : mixRgb(hexToRgb('#458f7c'), hexToRgb('#67b59f'), patina);
+      setRgb(AtlasTile.VerdigrisCopperRoof, x, y, roofRgb, 3);
+    }
+  }
+
+  // Row 7B (60..63): Nordic Painted Timber (Fjord Village)
+  for (let y = 0; y < TILE_PX; y++) {
+    const plankIdx = Math.floor(y / 8);
+    const localY = y % 8;
+    const buttJointX = (plankIdx * 21 + 9) % TILE_PX;
+    const shCourse = Math.floor(y / 8);
+    const shShift = (shCourse % 2) * 6;
+    for (let x = 0; x < TILE_PX; x++) {
+      const grain = tileableNoise(x * 0.5, y * 2.0, 10, 733);
+      const isSeam = localY === 0 || (Math.abs(x - buttJointX) <= 0 && localY < 7);
+      const isWhiteTrim = x <= 3 || x >= 60;
+      const wallRgb = isWhiteTrim
+        ? hexToRgb('#edf0ea')
+        : isSeam
+        ? hexToRgb('#7c2822')
+        : mixRgb(hexToRgb('#9e352d'), hexToRgb('#b8443b'), grain);
+      setRgb(AtlasTile.NordicWall, x, y, wallRgb, 2);
+      paintWindowAndDoor(
+        AtlasTile.NordicWindow,
+        AtlasTile.NordicDoor,
+        x,
+        y,
+        wallRgb,
+        '#eef0eb',
+        '#dfe3dc',
+        '#395c6b',
+        '#2b4652'
+      );
+
+      const shLocalX = (x + shShift) % 12;
+      const tone = tileableNoise(x, y, 8, 751);
+      const roofRgb =
+        localY === 0
+          ? hexToRgb('#262d35')
+          : shLocalX === 0
+          ? hexToRgb('#303943')
+          : mixRgb(hexToRgb('#3a4550'), hexToRgb('#4d5a67'), tone);
+      setRgb(AtlasTile.DarkPineRoof, x, y, roofRgb, 3);
     }
   }
 

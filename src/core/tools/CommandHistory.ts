@@ -37,7 +37,8 @@ function entitiesEqual(a: PlacedEntity | undefined, b: PlacedEntity | undefined)
     a.wz === b.wz &&
     a.rotationQuarterTurns === b.rotationQuarterTurns &&
     (a.stackLevel ?? 0) === (b.stackLevel ?? 0) &&
-    (a.baseYSteps ?? -1) === (b.baseYSteps ?? -1)
+    (a.baseYSteps ?? -1) === (b.baseYSteps ?? -1) &&
+    (a.materialPackId ?? 'cedar_wood') === (b.materialPackId ?? 'cedar_wood')
   );
 }
 

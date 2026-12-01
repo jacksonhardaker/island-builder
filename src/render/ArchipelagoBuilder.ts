@@ -254,6 +254,7 @@ export function buildArchipelagoScene(
         scaleSeed: ent.scaleSeed,
         stackLevel: layer,
         baseYSteps: meta.isModularTimber ? th + layer * 1.35 : undefined,
+        materialPackId: ent.materialPackId,
       });
     }
 

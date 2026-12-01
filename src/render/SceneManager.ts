@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEFAULT_MATERIAL_PACK_ID, MaterialPackId } from '../core/packs/MaterialPackCatalog';
 import { resolvePlacementTarget } from '../core/tools/PlacementController';
 import { ChunkedWorld } from '../core/world/ChunkedWorld';
 import {
@@ -1008,7 +1009,8 @@ export class SceneManager {
     wx: number | null,
     wz: number | null,
     rotationQuarterTurns: 0 | 1 | 2 | 3,
-    world: ChunkedWorld
+    world: ChunkedWorld,
+    materialPackId?: MaterialPackId
   ): void {
     this.hideBrushCursorOverlay();
     if (!prefabId || wx === null || wz === null || !world.isWithinPlayableBounds(wx, wz)) {
@@ -1023,10 +1025,15 @@ export class SceneManager {
     }
 
     const resolved = resolvePlacementTarget(world, meta, wx, wz);
-    const previewVariantId =
+    const baseVariantId =
       meta.isModularTimber && resolved.stackLevel > 0 && this.propCatalog.getGeometry(`${prefabId}_upper`)
         ? `${prefabId}_upper`
         : prefabId;
+    const packSuffix =
+      meta.isModularTimber && materialPackId && materialPackId !== DEFAULT_MATERIAL_PACK_ID
+        ? `@${materialPackId}`
+        : '';
+    const previewVariantId = `${baseVariantId}${packSuffix}`;
     const geo = this.propCatalog.getGeometry(previewVariantId) ?? this.propCatalog.getGeometry(prefabId);
     if (!geo) {
       this.clearPlacementPreview();
@@ -1570,15 +1577,23 @@ export class SceneManager {
             }
           }
         }
-        return layer > 0 ? `timber_deck_upper_${mask}` : `timber_deck_${mask}`;
+        const baseDeckKey = layer > 0 ? `timber_deck_upper_${mask}` : `timber_deck_${mask}`;
+        return ent.materialPackId && ent.materialPackId !== DEFAULT_MATERIAL_PACK_ID
+          ? `${baseDeckKey}@${ent.materialPackId}`
+          : baseDeckKey;
       }
+      let baseKey = ent.prefabId;
       if (
         layer > 0 &&
         (ent.prefabId === 'timber_room' || ent.prefabId === 'timber_door' || ent.prefabId === 'timber_arch')
       ) {
-        return `${ent.prefabId}_upper`;
+        baseKey = `${ent.prefabId}_upper`;
       }
-      return ent.prefabId;
+      const meta = getPrefabMetadata(ent.prefabId);
+      if (meta?.isModularTimber && ent.materialPackId && ent.materialPackId !== DEFAULT_MATERIAL_PACK_ID) {
+        return `${baseKey}@${ent.materialPackId}`;
+      }
+      return baseKey;
     };
 
     for (const ent of world.getAllEntities()) {

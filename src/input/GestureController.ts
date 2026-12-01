@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CozyAudioEngine } from '../audio/CozyAudioEngine';
+import { DEFAULT_MATERIAL_PACK_ID, MaterialPackId } from '../core/packs/MaterialPackCatalog';
 import { CommandHistory, StrokeRecorder } from '../core/tools/CommandHistory';
 import {
   canPlacePrefabAt,
@@ -48,6 +49,7 @@ export class GestureController {
   public activeTool: SculptToolId = 'raise';
   public activePrefabId: string | null = null;
   public placementRotation: 0 | 1 | 2 | 3 = 0;
+  public activeMaterialPackId: MaterialPackId = DEFAULT_MATERIAL_PACK_ID;
   public brushRadius = 6;
   public onSelectArchipelagoIsland?: (slotId: string) => void;
   public onHoverArchipelagoIsland?: (slotId: string | null) => void;
@@ -182,10 +184,25 @@ export class GestureController {
         this.lastHoveredCell.wx,
         this.lastHoveredCell.wz,
         this.placementRotation,
-        this.world
+        this.world,
+        this.activeMaterialPackId
       );
     }
     return this.placementRotation;
+  }
+
+  public setActiveMaterialPack(packId: MaterialPackId): void {
+    this.activeMaterialPackId = packId;
+    if (this.mode === 'place_prefab' && this.activePrefabId && this.lastHoveredCell) {
+      this.sceneManager.setPlacementPreview(
+        this.activePrefabId,
+        this.lastHoveredCell.wx,
+        this.lastHoveredCell.wz,
+        this.placementRotation,
+        this.world,
+        this.activeMaterialPackId
+      );
+    }
   }
 
   private toNdc(clientX: number, clientY: number): { x: number; y: number } {
@@ -280,7 +297,8 @@ export class GestureController {
             picked.wx,
             picked.wz,
             this.placementRotation,
-            this.world
+            this.world,
+            this.activeMaterialPackId
           );
           if (anchor) {
             const state: PendingPlacementState = {
@@ -391,7 +409,8 @@ export class GestureController {
           hit ? hit.wx : null,
           hit ? hit.wz : null,
           this.placementRotation,
-          this.world
+          this.world,
+          this.activeMaterialPackId
         );
       } else if (this.mode === 'brush') {
         this.sceneManager.setBrushCursorWorld(
@@ -474,7 +493,8 @@ export class GestureController {
                 this.pendingPlacement.wx,
                 this.pendingPlacement.wz,
                 nextQ,
-                this.world
+                this.world,
+                this.activeMaterialPackId
               );
               this.sceneManager.setHoldRotateOverlay(this.pendingPlacement.worldAnchor, nextQ);
               this.audio.playSculptNote(20 + nextQ * 3, 'smooth');
@@ -569,7 +589,8 @@ export class GestureController {
             pp.prefabId,
             pp.wx,
             pp.wz,
-            this.placementRotation
+            this.placementRotation,
+            this.activeMaterialPackId
           );
           if (cmd) {
             this.history.push(cmd);

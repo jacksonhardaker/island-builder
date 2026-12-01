@@ -1,5 +1,7 @@
 import './styles/main.css';
 import { CozyAudioEngine } from './audio/CozyAudioEngine';
+import { MaterialPackId } from './core/packs/MaterialPackCatalog';
+import { PackEntitlementManager } from './core/packs/PackEntitlementManager';
 import { ProgressionEngine } from './core/progression/ProgressionEngine';
 import { CommandHistory } from './core/tools/CommandHistory';
 import { ChunkedWorld } from './core/world/ChunkedWorld';
@@ -85,6 +87,24 @@ async function bootstrap(): Promise<void> {
   );
   progression.restoreState(progression.getHighestUnlockedTier(), progression.isSandboxMode(), world);
 
+  const packEntitlements = new PackEntitlementManager(
+    {
+      unlockedPackIds: sharedMeta.unlockedPackIds as MaterialPackId[] | undefined,
+      purchasedPackIds: sharedMeta.purchasedPackIds,
+    },
+    sharedMeta.sandboxMode
+  );
+
+  const saveSharedArchipelagoMeta = () => {
+    const packState = packEntitlements.serializeState();
+    saveStore.saveArchipelagoMeta({
+      highestUnlockedTier: progression.getHighestUnlockedTier(),
+      sandboxMode: progression.isSandboxMode(),
+      unlockedPackIds: packState.unlockedPackIds,
+      purchasedPackIds: packState.purchasedPackIds,
+    });
+  };
+
   const history = new CommandHistory(40);
   const audio = new CozyAudioEngine();
   const initialQuality = loadSavedQuality();
@@ -119,10 +139,7 @@ async function bootstrap(): Promise<void> {
     const idx = islands.findIndex((s) => s.slotId === activeSlotId);
     if (idx >= 0) islands[idx] = updated;
     await saveStore.saveSlot(updated);
-    saveStore.saveArchipelagoMeta({
-      highestUnlockedTier: progression.getHighestUnlockedTier(),
-      sandboxMode: progression.isSandboxMode(),
-    });
+    saveSharedArchipelagoMeta();
   };
 
   let hud!: HudController;
@@ -130,13 +147,14 @@ async function bootstrap(): Promise<void> {
   const evaluateAndScheduleSave = (celebrateUnlocks = true) => {
     hud.syncHistoryState(history.canUndo(), history.canRedo());
     const { status, newlyUnlocked } = progression.evaluateWorld(world);
+    const newlyUnlockedPacks = packEntitlements.evaluateGameplayUnlocks(status.metrics, world, {
+      highestUnlockedTier: progression.getHighestUnlockedTier(),
+      savedIslandCount: islands.length,
+    });
 
-    if (newlyUnlocked.length > 0) {
-      saveStore.saveArchipelagoMeta({
-        highestUnlockedTier: progression.getHighestUnlockedTier(),
-        sandboxMode: progression.isSandboxMode(),
-      });
-      if (appViewMode === 'island') {
+    if (newlyUnlocked.length > 0 || newlyUnlockedPacks.length > 0) {
+      saveSharedArchipelagoMeta();
+      if (newlyUnlocked.length > 0 && appViewMode === 'island') {
         sceneManager.syncWorld(world);
       }
       if (celebrateUnlocks) {
@@ -144,6 +162,9 @@ async function bootstrap(): Promise<void> {
       }
     }
     hud.syncProgression(status, celebrateUnlocks ? newlyUnlocked : []);
+    if (celebrateUnlocks && newlyUnlocked.length === 0 && newlyUnlockedPacks.length > 0) {
+      hud.showMaterialPackToast(newlyUnlockedPacks[newlyUnlockedPacks.length - 1]);
+    }
 
     if (appViewMode === 'island') {
       if (saveTimer !== null) window.clearTimeout(saveTimer);
@@ -219,7 +240,7 @@ async function bootstrap(): Promise<void> {
     hud.updateSelectionHint(label);
   };
 
-  hud = new HudController(hudRoot, progression, {
+  hud = new HudController(hudRoot, progression, packEntitlements, {
     onSelectViewportControl: (mode) => {
       gestures.mode = 'viewport';
       gestures.viewportMode = mode;
@@ -247,6 +268,9 @@ async function bootstrap(): Promise<void> {
       gestures.selectEntity(null);
       sceneManager.setBrushCursor(null, null, world, gestures.brushRadius);
     },
+    onSelectMaterialPack: (packId) => {
+      gestures.setActiveMaterialPack(packId);
+    },
     onSelectRadius: (radius) => {
       gestures.brushRadius = radius;
       sceneManager.refreshCursorRadius(world, radius);
@@ -254,10 +278,8 @@ async function bootstrap(): Promise<void> {
     onToggleSandbox: () => {
       const next = !progression.isSandboxMode();
       progression.setSandboxMode(next, world);
-      saveStore.saveArchipelagoMeta({
-        highestUnlockedTier: progression.getHighestUnlockedTier(),
-        sandboxMode: next,
-      });
+      packEntitlements.setSandboxMode(next);
+      saveSharedArchipelagoMeta();
       if (appViewMode === 'island') {
         sceneManager.syncWorld(world);
       }
@@ -374,10 +396,11 @@ async function bootstrap(): Promise<void> {
 
       if (imported.highestUnlockedTier > progression.getHighestUnlockedTier()) {
         progression.restoreState(imported.highestUnlockedTier, progression.isSandboxMode(), world);
-        saveStore.saveArchipelagoMeta({
-          highestUnlockedTier: imported.highestUnlockedTier,
-          sandboxMode: progression.isSandboxMode() || imported.sandboxMode,
-        });
+        if (imported.sandboxMode) {
+          progression.setSandboxMode(true, world);
+          packEntitlements.setSandboxMode(true);
+        }
+        saveSharedArchipelagoMeta();
       }
       await saveStore.saveSlot(imported);
       islands.push(imported);
@@ -425,10 +448,7 @@ async function bootstrap(): Promise<void> {
     if (!benchPreset && appViewMode === 'island') {
       await persistActiveIslandNow();
     } else if (!benchPreset) {
-      saveStore.saveArchipelagoMeta({
-        highestUnlockedTier: progression.getHighestUnlockedTier(),
-        sandboxMode: progression.isSandboxMode(),
-      });
+      saveSharedArchipelagoMeta();
     }
   };
 

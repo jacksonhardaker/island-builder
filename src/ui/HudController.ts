@@ -1,3 +1,11 @@
+import {
+  DEFAULT_MATERIAL_PACK_ID,
+  getMaterialPack,
+  MATERIAL_PACKS,
+  MaterialPackId,
+  MaterialPackSpec,
+} from '../core/packs/MaterialPackCatalog';
+import { PackEntitlementManager } from '../core/packs/PackEntitlementManager';
 import { MilestoneTier } from '../core/progression/MilestoneDefinitions';
 import { ProgressionEngine, ProgressionStatus } from '../core/progression/ProgressionEngine';
 import { SculptToolId } from '../core/tools/TerrainSculptor';
@@ -25,6 +33,7 @@ export interface HudCallbacks {
   onSelectEntityMode: () => void;
   onSelectBrushTool: (tool: SculptToolId) => void;
   onSelectPrefab: (prefabId: string) => void;
+  onSelectMaterialPack: (packId: MaterialPackId) => void;
   onSelectRadius: (radius: number) => void;
   onToggleSandbox: () => void;
   onUndo: () => void;
@@ -82,6 +91,7 @@ const CATEGORY_TABS: ReadonlyArray<{ id: DockCategory; label: string; icon: Game
 export class HudController {
   private readonly root: HTMLElement;
   private readonly progression: ProgressionEngine;
+  private readonly packEntitlements: PackEntitlementManager;
   private readonly callbacks: HudCallbacks;
 
   private viewMode: AppViewMode = 'archipelago';
@@ -91,6 +101,7 @@ export class HudController {
   private activeViewportMode: ViewportControlMode | null = 'orbit';
   private activeBrushTool: SculptToolId = 'raise';
   private activePrefabId: string | null = null;
+  private activeMaterialPackId: MaterialPackId = DEFAULT_MATERIAL_PACK_ID;
   private activeRadius = 6;
   private activeSlotId = '';
   private islandsList: SavedIslandRecord[] = [];
@@ -117,15 +128,22 @@ export class HudController {
   private hintBanner!: HTMLElement;
   private sizeGroup!: HTMLElement;
   private buildSubRow!: HTMLElement;
+  private materialPackStrip!: HTMLElement;
   private dockItemsRow!: HTMLElement;
   private viewportRail!: HTMLElement;
   private hudBottom!: HTMLElement;
   private archipelagoLabelsLayer!: HTMLElement;
   private archipelagoFooter!: HTMLElement;
 
-  constructor(root: HTMLElement, progression: ProgressionEngine, callbacks: HudCallbacks) {
+  constructor(
+    root: HTMLElement,
+    progression: ProgressionEngine,
+    packEntitlements: PackEntitlementManager,
+    callbacks: HudCallbacks
+  ) {
     this.root = root;
     this.progression = progression;
+    this.packEntitlements = packEntitlements;
     this.callbacks = callbacks;
     this.renderShell();
     this.renderDockItems();
@@ -332,9 +350,10 @@ export class HudController {
             </button>
             <button class="sub-tab" data-subcat="timber">
               ${renderGameIcon('wood-beam', 'gi-icon gi-xs')}
-              <span>Timber Blocks</span>
+              <span>Blocks</span>
             </button>
           </div>
+          <div class="material-pack-strip hidden" id="material-pack-strip" role="radiogroup" aria-label="Material packs"></div>
           <nav class="tool-dock" id="dock-items-row" aria-label="Active category tools"></nav>
         </div>
       </footer>
@@ -356,6 +375,7 @@ export class HudController {
     this.hintBanner = this.root.querySelector('#tool-hint-text')!;
     this.sizeGroup = this.root.querySelector('#size-group')!;
     this.buildSubRow = this.root.querySelector('#build-subtabs')!;
+    this.materialPackStrip = this.root.querySelector('#material-pack-strip')!;
     this.dockItemsRow = this.root.querySelector('#dock-items-row')!;
     this.viewportRail = this.root.querySelector('#viewport-rail')!;
     this.hudBottom = this.root.querySelector('#hud-bottom')!;
@@ -666,6 +686,12 @@ export class HudController {
 
   public renderDockItems(): void {
     this.buildSubRow.classList.toggle('hidden', this.activeCategory !== 'buildings');
+    const showMaterialStrip =
+      this.activeCategory === 'buildings' && this.activeBuildSubCategory === 'timber';
+    this.materialPackStrip.classList.toggle('hidden', !showMaterialStrip);
+    if (showMaterialStrip) {
+      this.renderMaterialPackStrip();
+    }
 
     if (this.activeCategory === 'sculpt' || this.activeCategory === 'paint') {
       const items = BRUSH_BUTTONS.filter((b) => b.category === this.activeCategory);
@@ -890,6 +916,74 @@ export class HudController {
       const latest = newlyUnlocked[newlyUnlocked.length - 1];
       this.showMilestoneToast(latest);
     }
+  }
+
+  private renderMaterialPackStrip(): void {
+    if (!this.packEntitlements.isPackUnlocked(this.activeMaterialPackId)) {
+      this.activeMaterialPackId = DEFAULT_MATERIAL_PACK_ID;
+      this.callbacks.onSelectMaterialPack(DEFAULT_MATERIAL_PACK_ID);
+    }
+
+    this.materialPackStrip.innerHTML = MATERIAL_PACKS.map((pack) => {
+      const unlocked = this.packEntitlements.isPackUnlocked(pack.id);
+      const isActive = unlocked && this.activeMaterialPackId === pack.id;
+      const [cWall, cTrim, cRoof] = pack.swatchColors;
+      const tip = unlocked ? `${pack.name}: ${pack.tagline}` : this.packEntitlements.getLockReason(pack.id);
+      return `
+        <button
+          class="material-pack-pill ${isActive ? 'active' : ''} ${unlocked ? '' : 'locked'}"
+          data-pack="${pack.id}"
+          data-unlocked="${unlocked}"
+          role="radio"
+          aria-checked="${isActive ? 'true' : 'false'}"
+          title="${tip}"
+        >
+          <span class="pack-swatch" aria-hidden="true">
+            <span style="background:${cWall}"></span>
+            <span style="background:${cTrim}"></span>
+            <span style="background:${cRoof}"></span>
+          </span>
+          <span class="pack-label">${pack.shortName}</span>
+          ${unlocked ? '' : `<span class="pack-lock">${renderGameIcon('padlock', 'gi-icon gi-lock')}</span>`}
+        </button>
+      `;
+    }).join('');
+
+    this.materialPackStrip.querySelectorAll<HTMLButtonElement>('.material-pack-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const packId = btn.dataset.pack as MaterialPackId;
+        const unlocked = btn.dataset.unlocked === 'true';
+        if (!unlocked) {
+          this.hintBanner.textContent = this.packEntitlements.getLockReason(packId);
+          return;
+        }
+        this.activeMaterialPackId = packId;
+        const pack = getMaterialPack(packId);
+        this.hintBanner.textContent = `Material: ${pack.name} — ${pack.tagline}`;
+        this.renderMaterialPackStrip();
+        this.callbacks.onSelectMaterialPack(packId);
+      });
+    });
+  }
+
+  public showMaterialPackToast(pack: MaterialPackSpec): void {
+    const [cWall, cTrim, cRoof] = pack.swatchColors;
+    this.toastEl.innerHTML = `
+      <span class="toast-pack-swatch" aria-hidden="true">
+        <span style="background:${cWall}"></span>
+        <span style="background:${cTrim}"></span>
+        <span style="background:${cRoof}"></span>
+      </span>
+      <div>
+        <div class="toast-heading">Material Pack Unlocked: ${pack.name}!</div>
+        <div class="toast-body">${pack.tagline}</div>
+      </div>
+    `;
+    this.toastEl.classList.remove('hidden');
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.add('hidden');
+    }, 4600);
   }
 
   private showMilestoneToast(tier: MilestoneTier): void {
