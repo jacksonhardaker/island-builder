@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PersistentResident, PopulationStats } from '../core/life/ResidentTypes';
 import { DEFAULT_MATERIAL_PACK_ID, MaterialPackId } from '../core/packs/MaterialPackCatalog';
 import { resolvePlacementTarget } from '../core/tools/PlacementController';
 import { ChunkedWorld } from '../core/world/ChunkedWorld';
@@ -1374,7 +1375,11 @@ export class SceneManager {
     return built.markers;
   }
 
-  public enterIslandEditMode(world: ChunkedWorld, animateArrival = true): void {
+  public enterIslandEditMode(
+    world: ChunkedWorld,
+    animateArrival = true,
+    savedResidents?: ReadonlyArray<PersistentResident>
+  ): void {
     this.archipelagoScene = null;
     this.hoveredArchIslandId = null;
     this.archHoverOpacity = 0;
@@ -1405,6 +1410,21 @@ export class SceneManager {
     }
     this.updateCameraTransform();
     this.syncWorld(world);
+    this.villagerSystem.hydrateFromWorld(world, savedResidents, true);
+  }
+
+  public exportResidents(): PersistentResident[] {
+    return this.villagerSystem?.exportResidents() ?? [];
+  }
+
+  public getPopulationStats(): PopulationStats {
+    return this.villagerSystem.getPopulationStats();
+  }
+
+  public setOnResidentsChanged(cb: (() => void) | undefined): void {
+    if (this.villagerSystem) {
+      this.villagerSystem.onResidentsChanged = cb;
+    }
   }
 
   public cancelCameraTween(): void {

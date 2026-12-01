@@ -135,6 +135,7 @@ export class HudController {
   private timeDialHighlightArc!: SVGCircleElement;
   private timeDialCenterLabel!: HTMLElement;
   private currentTimeOfDay = DEFAULT_MIDDAY_TIME;
+  private timeDialDragging = false;
   private hintBanner!: HTMLElement;
   private sizeGroup!: HTMLElement;
   private buildSubRow!: HTMLElement;
@@ -675,6 +676,14 @@ export class HudController {
     this.updateTimeDialVisual(timeOfDay);
   }
 
+  public setTimeOfDayVisual(timeOfDay: number): void {
+    this.updateTimeDialVisual(timeOfDay);
+  }
+
+  public isTimeDialDragging(): boolean {
+    return this.timeDialDragging;
+  }
+
   public setGraphicsQualityVisual(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
     this.root.querySelectorAll<HTMLButtonElement>('.quality-btn').forEach((btn) => {
@@ -1050,6 +1059,7 @@ export class HudController {
       } catch {
         // ignore synthetic events
       }
+      this.timeDialDragging = true;
       this.timeDial.classList.add('dragging');
 
       // If pressing on the open ring (not directly on a station icon), respond immediately
@@ -1076,6 +1086,7 @@ export class HudController {
       activePointerId = null;
       downStationTime = null;
       dragged = false;
+      this.timeDialDragging = false;
       this.timeDial.classList.remove('dragging');
       try {
         this.timeDial.releasePointerCapture(e.pointerId);

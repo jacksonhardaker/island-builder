@@ -7,6 +7,17 @@ import {
   MAX_ISLAND_VILLAGERS,
   VillagerPoiKind,
 } from '../../core/life/DwellingAnalyzer';
+import { PopulationLifecycleEngine } from '../../core/life/PopulationLifecycleEngine';
+import {
+  DEATH_FADE_DURATION_SEC,
+  ELDERLY_HAIR_HEX,
+  PersistentResident,
+  PopulationStats,
+  PREGNANCY_DURATION_SEC,
+  ResidentGender,
+  ResidentLifeStage,
+  STAGE_MAX_AGE_SEC,
+} from '../../core/life/ResidentTypes';
 import { ChunkedWorld } from '../../core/world/ChunkedWorld';
 import {
   BLOCK_WORLD_SIZE,
@@ -19,12 +30,14 @@ import {
 } from '../../core/world/types';
 import { VoxelPrefabCatalog } from '../prefabs/VoxelPrefabBuilder';
 
-export type VillagerLifeStage = 'baby' | 'toddler' | 'kid' | 'adult' | 'elderly';
+export type VillagerLifeStage = ResidentLifeStage;
+export { STAGE_MAX_AGE_SEC };
 
 type VillagerActivity = 'walking' | 'interacting' | 'resting_indoors';
 
 interface VillagerAgent {
   id: string;
+  gender: ResidentGender;
   homeDwellingId: string;
   homeWx: number;
   homeWz: number;
@@ -39,6 +52,9 @@ interface VillagerAgent {
   hairColorHex: string;
   lifeStage: VillagerLifeStage;
   ageSec: number;
+  isPregnant: boolean;
+  pregnancyProgress: number;
+  deathFadeProgress: number;
   carriedByAgentId: string | null;
   carryingBabyId: string | null;
   blinkTimerSec: number;
@@ -54,58 +70,6 @@ interface VillagerAgent {
   postureBlend: number; // Smoothly blends waist/limb interaction poses (bending at flora, peering at piers, waving, toddler sit-up)
   scaleVisibility: number; // 0 (indoors) .. 1 (outdoors)
 }
-
-const TUNIC_PALETTE: ReadonlyArray<string> = [
-  '#e06d53', // Terracotta coral
-  '#4ea8de', // Coastal sky blue
-  '#6ab04c', // Meadow sage
-  '#f0b429', // Sunlit marigold
-  '#9b72cf', // Lavender berry
-  '#e78fb3', // Blossom rose
-  '#38a3a5', // Lagoon teal
-  '#d9a05b', // Warm ochre
-];
-
-const BABY_SWADDLE_PALETTE: ReadonlyArray<string> = [
-  '#f7d6e0', // Soft blossom pink
-  '#cfe8f7', // Powder sky
-  '#fdf0c2', // Buttercream yellow
-  '#d5f0d8', // Mint swaddle
-];
-
-const HAIR_PALETTE: ReadonlyArray<string> = [
-  '#5c3b28', // Warm chestnut
-  '#3a271d', // Dark espresso
-  '#8c4f2b', // Auburn copper
-  '#c9974c', // Golden honey
-  '#4f3a2c', // Soft walnut
-  '#704229', // Cinnamon brown
-];
-
-const ELDERLY_HAIR_HEX = '#e4e8ee';
-
-// Life-cycle stage durations (seconds of live island time)
-export const STAGE_MAX_AGE_SEC: Record<VillagerLifeStage, number> = {
-  baby: 75,
-  toddler: 165,
-  kid: 285,
-  adult: 480,
-  elderly: 620,
-};
-
-// Multi-generational initial distribution so any populated island immediately shows every life stage
-const INITIAL_STAGE_PATTERN: ReadonlyArray<VillagerLifeStage> = [
-  'adult',
-  'kid',
-  'elderly',
-  'toddler',
-  'baby',
-  'adult',
-  'elderly',
-  'baby',
-  'toddler',
-  'kid',
-];
 
 // Anatomical segment lengths (local character units before baseFigureScale)
 const THIGH_LEN = 0.056;
@@ -280,22 +244,6 @@ function buildPairedCheeksGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-function defaultAgeForStage(stage: VillagerLifeStage, seed: number): number {
-  const jitter = (seed % 100) / 100;
-  switch (stage) {
-    case 'baby':
-      return 6 + jitter * 45;
-    case 'toddler':
-      return STAGE_MAX_AGE_SEC.baby + 8 + jitter * 60;
-    case 'kid':
-      return STAGE_MAX_AGE_SEC.toddler + 12 + jitter * 80;
-    case 'adult':
-      return STAGE_MAX_AGE_SEC.kid + 15 + jitter * 130;
-    case 'elderly':
-      return STAGE_MAX_AGE_SEC.adult + 12 + jitter * 95;
-  }
-}
-
 function stageMetrics(stage: VillagerLifeStage): {
   bodyScale: number;
   headScale: number;
@@ -307,23 +255,28 @@ function stageMetrics(stage: VillagerLifeStage): {
       return { bodyScale: 0.44, headScale: 1.32, walkSpeed: 0, phaseRate: 0 };
     case 'toddler':
       return { bodyScale: 0.56, headScale: 1.24, walkSpeed: 0.34, phaseRate: 7.4 };
-    case 'kid':
+    case 'child':
       return { bodyScale: 0.72, headScale: 1.14, walkSpeed: 0.9, phaseRate: 12.0 };
     case 'adult':
       return { bodyScale: 1.0, headScale: 1.0, walkSpeed: 0.68, phaseRate: 8.8 };
     case 'elderly':
+    case 'dead':
       return { bodyScale: 0.92, headScale: 1.02, walkSpeed: 0.44, phaseRate: 6.0 };
   }
 }
 
 export class VillagerSystem {
   public readonly group = new THREE.Group();
+  public onResidentsChanged?: () => void;
 
-  // 15-Bone Hierarchical Skeleton + Hair + Elderly Cane + Animated Face Batches
+  // 15-Bone Hierarchical Skeleton + Hair (Short/Long) + Pregnancy Belly + Floating Spirit + Elderly Cane + Face
   private readonly pelvisBatch: THREE.InstancedMesh;
   private readonly chestBatch: THREE.InstancedMesh;
+  private readonly bellyBatch: THREE.InstancedMesh;
   private readonly headBatch: THREE.InstancedMesh;
   private readonly hairBatch: THREE.InstancedMesh;
+  private readonly femaleHairBatch: THREE.InstancedMesh;
+  private readonly spiritBatch: THREE.InstancedMesh;
 
   private readonly leftEyeBatch: THREE.InstancedMesh;
   private readonly rightEyeBatch: THREE.InstancedMesh;
@@ -357,7 +310,9 @@ export class VillagerSystem {
   private readonly eyeMaterial: THREE.MeshStandardMaterial;
   private readonly mouthMaterial: THREE.MeshStandardMaterial;
   private readonly cheeksMaterial: THREE.MeshStandardMaterial;
+  private readonly spiritMaterial: THREE.MeshBasicMaterial;
 
+  private readonly lifecycle = new PopulationLifecycleEngine();
   private readonly agents: VillagerAgent[] = [];
   private census: IslandLivingCensus = {
     dwellings: [],
@@ -412,6 +367,12 @@ export class VillagerSystem {
       roughness: 0.92,
       metalness: 0.0,
     });
+    this.spiritMaterial = new THREE.MeshBasicMaterial({
+      color: '#d9f1ff',
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
 
     const makeFaceBatch = (geo: THREE.BufferGeometry, mat: THREE.Material): THREE.InstancedMesh => {
       const batch = new THREE.InstancedMesh(geo, mat, MAX_ISLAND_VILLAGERS);
@@ -423,8 +384,11 @@ export class VillagerSystem {
 
     this.pelvisBatch = makeBatch('villager_pelvis');
     this.chestBatch = makeBatch('villager_chest');
+    this.bellyBatch = makeBatch('villager_belly');
     this.headBatch = makeBatch('villager_head');
     this.hairBatch = makeBatch('villager_hair');
+    this.femaleHairBatch = makeBatch('villager_hair_long');
+    this.spiritBatch = makeFaceBatch(catalog.getGeometry('villager_spirit')!, this.spiritMaterial);
     this.caneBatch = makeBatch('villager_cane');
 
     this.leftEyeBatch = makeFaceBatch(this.eyeGeo, this.eyeMaterial);
@@ -451,8 +415,11 @@ export class VillagerSystem {
     this.allBatches = [
       this.pelvisBatch,
       this.chestBatch,
+      this.bellyBatch,
       this.headBatch,
       this.hairBatch,
+      this.femaleHairBatch,
+      this.spiritBatch,
       this.leftEyeBatch,
       this.rightEyeBatch,
       this.mouthBatch,
@@ -475,6 +442,7 @@ export class VillagerSystem {
     this.tunicTintedBatches = [
       this.pelvisBatch,
       this.chestBatch,
+      this.bellyBatch,
       this.leftUpperArmBatch,
       this.leftForearmBatch,
       this.rightUpperArmBatch,
@@ -488,7 +456,7 @@ export class VillagerSystem {
     this.hiddenMatrix.compose(this.posVec, this.quat, this.scaleVec);
 
     this.colorScratch.set('#ffffff');
-    for (const batch of [...this.tunicTintedBatches, this.hairBatch]) {
+    for (const batch of [...this.tunicTintedBatches, this.hairBatch, this.femaleHairBatch]) {
       for (let i = 0; i < MAX_ISLAND_VILLAGERS; i++) {
         batch.setColorAt(i, this.colorScratch);
       }
@@ -499,21 +467,19 @@ export class VillagerSystem {
   }
 
   public getVillagerCount(): number {
-    return this.agents.length;
+    return this.agents.filter((a) => a.lifeStage !== 'dead').length;
   }
 
   public getLifeStageCounts(): Record<VillagerLifeStage, number> {
-    const counts: Record<VillagerLifeStage, number> = {
-      baby: 0,
-      toddler: 0,
-      kid: 0,
-      adult: 0,
-      elderly: 0,
-    };
-    for (const ag of this.agents) {
-      counts[ag.lifeStage]++;
-    }
-    return counts;
+    return this.lifecycle.getStats(this.census.totalVillagerCapacity).byStage;
+  }
+
+  public getPopulationStats(): PopulationStats {
+    return this.lifecycle.getStats(this.census.totalVillagerCapacity);
+  }
+
+  public exportResidents(): PersistentResident[] {
+    return this.lifecycle.exportResidents();
   }
 
   public getParentBabyLinks(): Array<{ parentId: string; babyId: string }> {
@@ -530,65 +496,6 @@ export class VillagerSystem {
     return this.census;
   }
 
-  private findFreeAdultParent(agents: VillagerAgent[], preferredDwellingId?: string): VillagerAgent | null {
-    if (preferredDwellingId) {
-      for (const ag of agents) {
-        if (ag.lifeStage === 'adult' && ag.carryingBabyId === null && ag.homeDwellingId === preferredDwellingId) {
-          return ag;
-        }
-      }
-    }
-    for (const ag of agents) {
-      if (ag.lifeStage === 'adult' && ag.carryingBabyId === null) {
-        return ag;
-      }
-    }
-    return null;
-  }
-
-  private reconcileParentBabyAttachments(agents: VillagerAgent[], world: ChunkedWorld): void {
-    const byId = new Map<string, VillagerAgent>();
-    for (const ag of agents) {
-      byId.set(ag.id, ag);
-    }
-
-    // Clear stale carryingBabyId links
-    for (const ag of agents) {
-      if (ag.carryingBabyId) {
-        const baby = byId.get(ag.carryingBabyId);
-        if (!baby || baby.lifeStage !== 'baby' || ag.lifeStage !== 'adult') {
-          ag.carryingBabyId = null;
-        }
-      }
-    }
-
-    // Ensure every baby has a live adult parent; otherwise re-attach or graduate cleanly to a crawling toddler
-    for (const ag of agents) {
-      if (ag.lifeStage !== 'baby') {
-        ag.carriedByAgentId = null;
-        continue;
-      }
-      const existingParent = ag.carriedByAgentId ? byId.get(ag.carriedByAgentId) : undefined;
-      if (existingParent && existingParent.lifeStage === 'adult' && existingParent.carryingBabyId === ag.id) {
-        continue;
-      }
-
-      const freeParent = this.findFreeAdultParent(agents, ag.homeDwellingId);
-      if (freeParent) {
-        ag.carriedByAgentId = freeParent.id;
-        freeParent.carryingBabyId = ag.id;
-      } else {
-        // No free adult available: graduate to a crawling toddler safely on walkable ground
-        ag.carriedByAgentId = null;
-        ag.lifeStage = 'toddler';
-        ag.ageSec = Math.max(ag.ageSec, STAGE_MAX_AGE_SEC.baby + 1);
-        ag.tunicColorHex = TUNIC_PALETTE[(this.agentCounter++) % TUNIC_PALETTE.length];
-        ag.worldY = computeStandingWorldY(world, ag.wx, ag.wz);
-        this.colorsDirty = true;
-      }
-    }
-  }
-
   private syncInstanceColors(): void {
     for (let i = 0; i < this.agents.length; i++) {
       const ag = this.agents[i];
@@ -596,83 +503,103 @@ export class VillagerSystem {
       for (const batch of this.tunicTintedBatches) {
         batch.setColorAt(i, this.colorScratch);
       }
-      this.colorScratch.set(ag.lifeStage === 'elderly' ? ELDERLY_HAIR_HEX : ag.hairColorHex);
+      this.colorScratch.set(
+        ag.lifeStage === 'elderly' || ag.lifeStage === 'dead' ? ELDERLY_HAIR_HEX : ag.hairColorHex
+      );
       this.hairBatch.setColorAt(i, this.colorScratch);
+      this.femaleHairBatch.setColorAt(i, this.colorScratch);
     }
-    for (const batch of [...this.tunicTintedBatches, this.hairBatch]) {
+    for (const batch of [...this.tunicTintedBatches, this.hairBatch, this.femaleHairBatch]) {
       if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
     }
     this.colorsDirty = false;
   }
 
-  public syncFromWorld(world: ChunkedWorld, enabled = true): void {
-    if (!enabled) {
-      this.agents.length = 0;
-      this.census = { dwellings: [], totalVillagerCapacity: 0, pointsOfInterest: [] };
-      this.hideUnusedInstances(0);
-      return;
-    }
-
-    this.census = analyzeIslandDwellingsAndPois(world);
-
-    const desiredByDwelling = new Map<string, { dwelling: HabitableDwelling; count: number }>();
-    let budgetLeft = MAX_ISLAND_VILLAGERS;
+  private rebuildAgentsFromLifecycle(world: ChunkedWorld): void {
+    const dwellingById = new Map<string, HabitableDwelling>();
     for (const d of this.census.dwellings) {
-      if (budgetLeft <= 0) break;
-      const count = Math.min(budgetLeft, d.villagerCapacity);
-      desiredByDwelling.set(d.id, { dwelling: d, count });
-      budgetLeft -= count;
+      dwellingById.set(d.id, d);
+    }
+    const existingById = new Map<string, VillagerAgent>();
+    for (const ag of this.agents) {
+      existingById.set(ag.id, ag);
     }
 
-    const keptCounts = new Map<string, number>();
-    const nextAgents: VillagerAgent[] = [];
-
-    for (const ag of this.agents) {
-      const spec = desiredByDwelling.get(ag.homeDwellingId);
-      const used = keptCounts.get(ag.homeDwellingId) ?? 0;
-      if (spec && used < spec.count) {
-        ag.homeWx = spec.dwelling.spawnWx;
-        ag.homeWz = spec.dwelling.spawnWz;
-        if (!isWalkableVillagerCell(world, ag.wx, ag.wz)) {
-          ag.wx = ag.homeWx;
-          ag.wz = ag.homeWz;
-          ag.worldX = cellToWorldX(ag.wx) + BLOCK_WORLD_SIZE * 0.5;
-          ag.worldZ = cellToWorldZ(ag.wz) + BLOCK_WORLD_SIZE * 0.5;
-          ag.worldY = computeStandingWorldY(world, ag.wx, ag.wz);
-          ag.path = [];
-        }
-        keptCounts.set(ag.homeDwellingId, used + 1);
-        nextAgents.push(ag);
+    const residents = this.lifecycle.getResidents();
+    const carriedByMap = new Map<string, string>();
+    for (const r of residents) {
+      if (r.lifeStage === 'baby' && r.carriedById) {
+        carriedByMap.set(r.carriedById, r.id);
       }
     }
 
-    for (const [dId, { dwelling, count }] of desiredByDwelling.entries()) {
-      const existing = keptCounts.get(dId) ?? 0;
-      for (let k = existing; k < count; k++) {
-        const idx = this.agentCounter++;
-        const globalPos = nextAgents.length;
-        let stage = INITIAL_STAGE_PATTERN[globalPos % INITIAL_STAGE_PATTERN.length];
-        let parent: VillagerAgent | null = null;
+    const nextAgents: VillagerAgent[] = [];
+    for (let k = 0; k < residents.length; k++) {
+      const r = residents[k];
+      const dwelling = dwellingById.get(r.homeDwellingId) ?? this.census.dwellings[0];
+      if (!dwelling) continue;
 
-        if (stage === 'baby') {
-          parent = this.findFreeAdultParent(nextAgents, dId);
-          if (!parent) {
-            stage = 'toddler';
-          }
+      const prev = existingById.get(r.id);
+      if (prev) {
+        const wasBaby = prev.lifeStage === 'baby';
+        const prevParent = prev.carriedByAgentId ? existingById.get(prev.carriedByAgentId) : undefined;
+        prev.gender = r.gender;
+        prev.homeDwellingId = r.homeDwellingId;
+        prev.homeWx = dwelling.spawnWx;
+        prev.homeWz = dwelling.spawnWz;
+        prev.lifeStage = r.lifeStage;
+        prev.ageSec = r.ageSec;
+        prev.tunicColorHex = r.tunicColorHex;
+        prev.hairColorHex = r.hairColorHex;
+        prev.isPregnant = r.isPregnant;
+        prev.pregnancyProgress = r.isPregnant
+          ? Math.max(0, Math.min(1, r.pregnancySec / PREGNANCY_DURATION_SEC))
+          : 0;
+        prev.deathFadeProgress =
+          r.lifeStage === 'dead'
+            ? Math.max(0, Math.min(1, (r.deathFadeSec ?? 0) / DEATH_FADE_DURATION_SEC))
+            : 0;
+        prev.carriedByAgentId = r.carriedById;
+        prev.carryingBabyId = carriedByMap.get(r.id) ?? null;
+
+        // If baby just graduated to toddler, place safely at parent's feet
+        if (wasBaby && r.lifeStage === 'toddler' && prevParent) {
+          prev.wx = prevParent.wx;
+          prev.wz = prevParent.wz;
+          prev.worldX = prevParent.worldX;
+          prev.worldZ = prevParent.worldZ;
+          prev.worldY = prevParent.worldY;
+          prev.yaw = prevParent.yaw;
+          prev.targetYaw = prevParent.yaw;
+          prev.activity = 'interacting';
+          prev.timerSec = 1.6;
+          prev.path = [];
+        } else if (r.lifeStage !== 'baby' && !isWalkableVillagerCell(world, prev.wx, prev.wz)) {
+          prev.wx = prev.homeWx;
+          prev.wz = prev.homeWz;
+          prev.worldX = cellToWorldX(prev.wx) + BLOCK_WORLD_SIZE * 0.5;
+          prev.worldZ = cellToWorldZ(prev.wz) + BLOCK_WORLD_SIZE * 0.5;
+          prev.worldY = computeStandingWorldY(world, prev.wx, prev.wz);
+          prev.path = [];
         }
+        nextAgents.push(prev);
+      } else {
+        const idx = this.agentCounter++;
+        const motherAgent = r.carriedById ? existingById.get(r.carriedById) : undefined;
+        const wx = motherAgent ? motherAgent.wx : dwelling.spawnWx;
+        const wz = motherAgent ? motherAgent.wz : dwelling.spawnWz;
+        const worldX = motherAgent
+          ? motherAgent.worldX
+          : cellToWorldX(wx) + BLOCK_WORLD_SIZE * 0.5 + (k % 2 === 0 ? 0.08 : -0.08);
+        const worldZ = motherAgent ? motherAgent.worldZ : cellToWorldZ(wz) + BLOCK_WORLD_SIZE * 0.5;
+        const worldY = motherAgent ? motherAgent.worldY : computeStandingWorldY(world, wx, wz);
 
-        const wx = dwelling.spawnWx;
-        const wz = dwelling.spawnWz;
-        const worldX = cellToWorldX(wx) + BLOCK_WORLD_SIZE * 0.5 + (k % 2 === 0 ? 0.08 : -0.08);
-        const worldZ = cellToWorldZ(wz) + BLOCK_WORLD_SIZE * 0.5;
-        const worldY = computeStandingWorldY(world, wx, wz);
-        const id = `villager_${idx}`;
-
-        const newAgent: VillagerAgent = {
-          id,
-          homeDwellingId: dId,
-          homeWx: wx,
-          homeWz: wz,
+        nextAgents.push({
+          id: r.id,
+          gender: r.gender,
+          homeDwellingId: r.homeDwellingId,
+          homeWx: dwelling.spawnWx,
+          homeWz: dwelling.spawnWz,
           wx,
           wz,
           worldX,
@@ -680,15 +607,20 @@ export class VillagerSystem {
           worldZ,
           yaw: dwelling.doorYawRad,
           targetYaw: dwelling.doorYawRad,
-          tunicColorHex:
-            stage === 'baby'
-              ? BABY_SWADDLE_PALETTE[idx % BABY_SWADDLE_PALETTE.length]
-              : TUNIC_PALETTE[idx % TUNIC_PALETTE.length],
-          hairColorHex: HAIR_PALETTE[idx % HAIR_PALETTE.length],
-          lifeStage: stage,
-          ageSec: defaultAgeForStage(stage, idx * 37),
-          carriedByAgentId: parent ? parent.id : null,
-          carryingBabyId: null,
+          tunicColorHex: r.tunicColorHex,
+          hairColorHex: r.hairColorHex,
+          lifeStage: r.lifeStage,
+          ageSec: r.ageSec,
+          isPregnant: r.isPregnant,
+          pregnancyProgress: r.isPregnant
+            ? Math.max(0, Math.min(1, r.pregnancySec / PREGNANCY_DURATION_SEC))
+            : 0,
+          deathFadeProgress:
+            r.lifeStage === 'dead'
+              ? Math.max(0, Math.min(1, (r.deathFadeSec ?? 0) / DEATH_FADE_DURATION_SEC))
+              : 0,
+          carriedByAgentId: r.carriedById,
+          carryingBabyId: carriedByMap.get(r.id) ?? null,
           blinkTimerSec: 1.2 + ((idx * 17) % 30) * 0.12,
           blinkDurationSec: 0,
           activity: 'interacting',
@@ -701,21 +633,47 @@ export class VillagerSystem {
           limbSwingBlend: 0,
           postureBlend: 0,
           scaleVisibility: 1.0,
-        };
-
-        if (parent) {
-          parent.carryingBabyId = id;
-        }
-        nextAgents.push(newAgent);
+        });
       }
     }
-
-    this.reconcileParentBabyAttachments(nextAgents, world);
 
     this.agents.length = 0;
     this.agents.push(...nextAgents);
     this.syncInstanceColors();
     this.hideUnusedInstances(this.agents.length);
+  }
+
+  public hydrateFromWorld(
+    world: ChunkedWorld,
+    savedResidents?: ReadonlyArray<PersistentResident>,
+    enabled = true
+  ): void {
+    if (!enabled) {
+      this.agents.length = 0;
+      this.census = { dwellings: [], totalVillagerCapacity: 0, pointsOfInterest: [] };
+      this.lifecycle.hydrate([], []);
+      this.hideUnusedInstances(0);
+      return;
+    }
+
+    this.census = analyzeIslandDwellingsAndPois(world);
+    this.agents.length = 0;
+    this.lifecycle.hydrate(savedResidents, this.census.dwellings);
+    this.rebuildAgentsFromLifecycle(world);
+  }
+
+  public syncFromWorld(world: ChunkedWorld, enabled = true): void {
+    if (!enabled) {
+      this.agents.length = 0;
+      this.census = { dwellings: [], totalVillagerCapacity: 0, pointsOfInterest: [] };
+      this.hideUnusedInstances(0);
+      return;
+    }
+
+    this.census = analyzeIslandDwellingsAndPois(world);
+    const shouldBootstrap = this.lifecycle.getResidents().length === 0;
+    this.lifecycle.syncDwellings(this.census.dwellings, shouldBootstrap);
+    this.rebuildAgentsFromLifecycle(world);
   }
 
   private hideUnusedInstances(activeCount: number): void {
@@ -730,105 +688,29 @@ export class VillagerSystem {
   }
 
   private advanceLifeCycle(dt: number, world: ChunkedWorld): void {
-    let anyChanged = false;
-    const byId = new Map<string, VillagerAgent>();
-    for (const ag of this.agents) {
-      byId.set(ag.id, ag);
+    const events = this.lifecycle.step(dt, this.census.dwellings);
+
+    // Always sync live progress timers (pregnancyProgress, deathFadeProgress, ageSec)
+    if (events.dirty) {
+      this.rebuildAgentsFromLifecycle(world);
+      this.onResidentsChanged?.();
+      return;
     }
 
-    for (const ag of this.agents) {
-      ag.ageSec += dt;
-
-      if (ag.lifeStage === 'baby' && ag.ageSec >= STAGE_MAX_AGE_SEC.baby) {
-        // Baby grows into a crawling toddler at parent's feet!
-        if (ag.carriedByAgentId) {
-          const parent = byId.get(ag.carriedByAgentId);
-          if (parent) {
-            parent.carryingBabyId = null;
-            ag.wx = parent.wx;
-            ag.wz = parent.wz;
-            ag.worldX = parent.worldX;
-            ag.worldZ = parent.worldZ;
-            ag.worldY = parent.worldY;
-            ag.yaw = parent.yaw;
-            ag.targetYaw = parent.yaw;
-          }
-        }
-        ag.carriedByAgentId = null;
-        ag.lifeStage = 'toddler';
-        ag.tunicColorHex = TUNIC_PALETTE[(this.agentCounter++) % TUNIC_PALETTE.length];
-        ag.activity = 'interacting';
-        ag.timerSec = 1.6;
-        ag.path = [];
-        anyChanged = true;
-      } else if (ag.lifeStage === 'toddler' && ag.ageSec >= STAGE_MAX_AGE_SEC.toddler) {
-        ag.lifeStage = 'kid';
-        ag.activity = 'interacting';
-        ag.timerSec = 1.0;
-        anyChanged = true;
-      } else if (ag.lifeStage === 'kid' && ag.ageSec >= STAGE_MAX_AGE_SEC.kid) {
-        ag.lifeStage = 'adult';
-        anyChanged = true;
-      } else if (ag.lifeStage === 'adult' && ag.ageSec >= STAGE_MAX_AGE_SEC.adult) {
-        // If carrying a baby when becoming elderly, gently set the baby down as a crawling toddler first
-        if (ag.carryingBabyId) {
-          const baby = byId.get(ag.carryingBabyId);
-          if (baby && baby.lifeStage === 'baby') {
-            baby.carriedByAgentId = null;
-            baby.lifeStage = 'toddler';
-            baby.ageSec = STAGE_MAX_AGE_SEC.baby + 1;
-            baby.wx = ag.wx;
-            baby.wz = ag.wz;
-            baby.worldX = ag.worldX;
-            baby.worldZ = ag.worldZ;
-            baby.worldY = ag.worldY;
-            baby.tunicColorHex = TUNIC_PALETTE[(this.agentCounter++) % TUNIC_PALETTE.length];
-            baby.activity = 'interacting';
-            baby.timerSec = 1.5;
-            baby.path = [];
-          }
-          ag.carryingBabyId = null;
-        }
-        ag.lifeStage = 'elderly';
-        anyChanged = true;
-      } else if (ag.lifeStage === 'elderly' && ag.ageSec >= STAGE_MAX_AGE_SEC.elderly) {
-        // Gentle generational renewal: elder retires home & a new baby (or toddler) joins the household!
-        const freeParent = this.findFreeAdultParent(this.agents, ag.homeDwellingId);
-        ag.ageSec = 0;
-        ag.tripsSinceHome = 0;
-        ag.path = [];
-        ag.pathIndex = 0;
-        ag.hairColorHex = HAIR_PALETTE[(this.agentCounter++) % HAIR_PALETTE.length];
-
-        if (freeParent) {
-          ag.lifeStage = 'baby';
-          ag.carriedByAgentId = freeParent.id;
-          freeParent.carryingBabyId = ag.id;
-          ag.tunicColorHex = BABY_SWADDLE_PALETTE[(this.agentCounter++) % BABY_SWADDLE_PALETTE.length];
-          ag.wx = freeParent.wx;
-          ag.wz = freeParent.wz;
-          ag.worldX = freeParent.worldX;
-          ag.worldY = freeParent.worldY;
-          ag.worldZ = freeParent.worldZ;
-        } else {
-          ag.lifeStage = 'toddler';
-          ag.ageSec = STAGE_MAX_AGE_SEC.baby + 2;
-          ag.carriedByAgentId = null;
-          ag.tunicColorHex = TUNIC_PALETTE[(this.agentCounter++) % TUNIC_PALETTE.length];
-          ag.wx = ag.homeWx;
-          ag.wz = ag.homeWz;
-          ag.worldX = cellToWorldX(ag.wx) + BLOCK_WORLD_SIZE * 0.5;
-          ag.worldZ = cellToWorldZ(ag.wz) + BLOCK_WORLD_SIZE * 0.5;
-          ag.worldY = computeStandingWorldY(world, ag.wx, ag.wz);
-          ag.activity = 'interacting';
-          ag.timerSec = 1.8;
-        }
-        anyChanged = true;
-      }
-    }
-
-    if (anyChanged) {
-      this.colorsDirty = true;
+    const residents = this.lifecycle.getResidents();
+    for (let i = 0; i < this.agents.length && i < residents.length; i++) {
+      const ag = this.agents[i];
+      const r = residents[i];
+      if (ag.id !== r.id) continue;
+      ag.ageSec = r.ageSec;
+      ag.isPregnant = r.isPregnant;
+      ag.pregnancyProgress = r.isPregnant
+        ? Math.max(0, Math.min(1, r.pregnancySec / PREGNANCY_DURATION_SEC))
+        : 0;
+      ag.deathFadeProgress =
+        r.lifeStage === 'dead'
+          ? Math.max(0, Math.min(1, (r.deathFadeSec ?? 0) / DEATH_FADE_DURATION_SEC))
+          : 0;
     }
   }
 
@@ -1013,7 +895,7 @@ export class VillagerSystem {
       mouthScaleX = 0.95 + talk * 0.25;
       mouthScaleY = 0.65 + talk * 1.25;
       mouthY = 0.0275 - talk * 0.001;
-    } else if (ag.lifeStage === 'kid' || ag.lifeStage === 'toddler') {
+    } else if (ag.lifeStage === 'child' || ag.lifeStage === 'toddler') {
       const giggle = Math.max(0, Math.sin(elapsedSeconds * 3.2 + i * 1.4));
       mouthScaleX = 1.05 + giggle * 0.18;
       mouthScaleY = 0.8 + giggle * 0.55;
@@ -1043,7 +925,7 @@ export class VillagerSystem {
         ? 1.22
         : ag.lifeStage === 'toddler'
         ? 1.15
-        : ag.lifeStage === 'kid'
+        : ag.lifeStage === 'child'
         ? 1.05
         : 0.78;
     this.deriveChildMatrix(headMat, this.jointMatB, 0, 0, 0, 0, 0, 0, cheekScale, cheekScale, 1);
@@ -1076,8 +958,14 @@ export class VillagerSystem {
 
       const metrics = stageMetrics(ag.lifeStage);
       let chattingWithNeighbor = false;
+      const isDead = ag.lifeStage === 'dead';
 
-      if (ag.activity === 'resting_indoors') {
+      if (isDead) {
+        // Elder peacefully fades out while a subtle luminous floating spirit rises above
+        ag.scaleVisibility = Math.max(0.001, 1.0 - ag.deathFadeProgress * 1.15);
+        ag.limbSwingBlend = Math.max(0, ag.limbSwingBlend - dt * 6);
+        ag.postureBlend = Math.max(0, ag.postureBlend - dt * 5);
+      } else if (ag.activity === 'resting_indoors') {
         ag.scaleVisibility = Math.max(0.001, ag.scaleVisibility - dt * 2.8);
         ag.limbSwingBlend = Math.max(0, ag.limbSwingBlend - dt * 6);
         ag.postureBlend = Math.max(0, ag.postureBlend - dt * 5);
@@ -1108,7 +996,7 @@ export class VillagerSystem {
             const dx = tx - ag.worldX;
             const dz = tz - ag.worldZ;
             const dist = Math.hypot(dx, dz);
-            const speed = metrics.walkSpeed;
+            const speed = ag.isPregnant ? metrics.walkSpeed * 0.82 : metrics.walkSpeed;
 
             if (dist <= speed * dt + 0.02) {
               ag.worldX = tx;
@@ -1170,9 +1058,12 @@ export class VillagerSystem {
 
       const figScale = ag.scaleVisibility * baseFigureScale * metrics.bodyScale;
       const isCarryingBaby = ag.lifeStage === 'adult' && ag.carryingBabyId !== null;
-      const isElderly = ag.lifeStage === 'elderly';
+      const isElderly = ag.lifeStage === 'elderly' || ag.lifeStage === 'dead';
       const isToddler = ag.lifeStage === 'toddler';
-      const isKid = ag.lifeStage === 'kid';
+      const isKid = ag.lifeStage === 'child';
+      const isFemaleLongHair =
+        ag.gender === 'female' &&
+        (ag.lifeStage === 'child' || ag.lifeStage === 'adult' || ag.lifeStage === 'elderly' || ag.lifeStage === 'dead');
 
       // Default joint angles
       let pelvisPitch = 0;
@@ -1397,14 +1288,46 @@ export class VillagerSystem {
       this.chestBatch.setMatrixAt(i, this.chestMat);
       this.cachedChestMats[i].copy(this.chestMat);
 
-      // Neck -> Head + Hair + Animated Face (rides on bent/rotated chest!)
+      // Pregnant adult female maternity belly bump (grows smoothly over pregnancy)
+      if (ag.isPregnant && ag.lifeStage === 'adult') {
+        const bScale = 0.42 + ag.pregnancyProgress * 0.68;
+        this.deriveChildMatrix(this.chestMat, this.jointMatA, 0, 0, 0, 0, 0, 0, bScale, bScale, bScale);
+        this.bellyBatch.setMatrixAt(i, this.jointMatA);
+      } else {
+        this.bellyBatch.setMatrixAt(i, this.hiddenMatrix);
+      }
+
+      // Neck -> Head + Hair (Short vs Female Long Hair) + Animated Face
       const hs = metrics.headScale;
       this.deriveChildMatrix(this.chestMat, this.headMat, 0, NECK_Y, 0, neckPitch, neckYaw, neckRoll, hs, hs, hs);
       this.headBatch.setMatrixAt(i, this.headMat);
       const hairScaleY = isToddler ? 0.72 : 1.0;
       this.deriveChildMatrix(this.headMat, this.jointMatA, 0, isToddler ? 0.014 : 0, 0, 0, 0, 0, 1, hairScaleY, 1);
-      this.hairBatch.setMatrixAt(i, this.jointMatA);
+      if (isFemaleLongHair) {
+        this.femaleHairBatch.setMatrixAt(i, this.jointMatA);
+        this.hairBatch.setMatrixAt(i, this.hiddenMatrix);
+      } else {
+        this.hairBatch.setMatrixAt(i, this.jointMatA);
+        this.femaleHairBatch.setMatrixAt(i, this.hiddenMatrix);
+      }
       this.updateAnimatedFace(i, ag, this.headMat, dt, elapsedSeconds, chattingWithNeighbor);
+
+      // Subtle floating luminous spirit when an elder naturally passes away
+      if (isDead) {
+        const f = ag.deathFadeProgress;
+        const spiritScale = Math.sin(Math.min(1, f) * Math.PI) * baseFigureScale * 1.15;
+        const riseY = 0.24 + f * 0.58;
+        const driftX = Math.sin(elapsedSeconds * 2.8 + i) * 0.045;
+        const driftZ = Math.cos(elapsedSeconds * 2.4 + i) * 0.045;
+        this.posVec.set(ag.worldX + driftX, ag.worldY + riseY, ag.worldZ + driftZ);
+        this.euler.set(0, elapsedSeconds * 1.6 + i, 0, 'YXZ');
+        this.quat.setFromEuler(this.euler);
+        this.scaleVec.setScalar(Math.max(0.001, spiritScale));
+        this.jointMatA.compose(this.posVec, this.quat, this.scaleVec);
+        this.spiritBatch.setMatrixAt(i, this.jointMatA);
+      } else {
+        this.spiritBatch.setMatrixAt(i, this.hiddenMatrix);
+      }
 
       // Left Leg: Hip -> Knee -> Ankle
       this.deriveChildMatrix(this.pelvisMat, this.jointMatA, -HIP_X, 0, 0, lHipRx, 0, 0.02);
@@ -1534,6 +1457,9 @@ export class VillagerSystem {
       this.rightHandBatch.setMatrixAt(i, this.jointMatC);
 
       this.caneBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.bellyBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.femaleHairBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.spiritBatch.setMatrixAt(i, this.hiddenMatrix);
     }
 
     for (const b of this.allBatches) {
@@ -1551,5 +1477,6 @@ export class VillagerSystem {
     this.eyeMaterial.dispose();
     this.mouthMaterial.dispose();
     this.cheeksMaterial.dispose();
+    this.spiritMaterial.dispose();
   }
 }

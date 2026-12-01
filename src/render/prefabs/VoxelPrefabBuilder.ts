@@ -707,6 +707,36 @@ export class VoxelPrefabCatalog {
     );
 
     this.geometries.set(
+      'villager_hair_long',
+      buildCompositeBoxGeometry([
+        // Longer shoulder-framing hair with soft back cascade for female residents
+        { x: 0, y: 0.062, z: -0.004, w: 0.068, h: 0.024, d: 0.068, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
+        { x: 0, y: 0.012, z: -0.027, w: 0.068, h: 0.064, d: 0.022, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
+        { x: -0.032, y: 0.02, z: 0.004, w: 0.014, h: 0.048, d: 0.034, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
+        { x: 0.032, y: 0.02, z: 0.004, w: 0.014, h: 0.048, d: 0.034, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_belly',
+      buildCompositeBoxGeometry([
+        // Gentle rounded maternity bump attached to front of chest (+Z), tinted to match her tunic!
+        { x: 0, y: 0.006, z: 0.028, w: 0.048, h: 0.042, d: 0.032, tileTop: AtlasTile.VillagerCloth, shade: 0.99 },
+        { x: 0, y: 0.012, z: 0.038, w: 0.036, h: 0.03, d: 0.018, tileTop: AtlasTile.VillagerCloth, shade: 1.02 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_spirit',
+      buildCompositeBoxGeometry([
+        // Subtle luminous floating spirit wisp when an elder peacefully passes away
+        { x: 0, y: 0.0, z: 0, w: 0.042, h: 0.042, d: 0.042, tileTop: AtlasTile.SailCanvas, shade: 1.0 },
+        { x: 0, y: -0.026, z: 0, w: 0.024, h: 0.026, d: 0.024, tileTop: AtlasTile.SailCanvas, shade: 0.92 },
+        { x: 0, y: 0.038, z: 0, w: 0.018, h: 0.018, d: 0.018, tileTop: AtlasTile.SailCanvas, shade: 1.0 },
+      ])
+    );
+
+    this.geometries.set(
       'villager_cane',
       buildCompositeBoxGeometry([
         // Pivots at elderly right-hand grip (0, 0, 0); hooked handle + slim oak shaft reaching down to ground

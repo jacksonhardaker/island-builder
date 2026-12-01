@@ -1,3 +1,4 @@
+import { PersistentResident } from '../core/life/ResidentTypes';
 import { createStarterIsland } from '../core/world/WorldGenerator';
 import { SerializedWorld } from '../core/world/types';
 import { DEFAULT_MIDDAY_TIME } from '../render/lighting/TimeOfDayPresets';
@@ -11,6 +12,7 @@ export interface SavedIslandRecord {
   sandboxMode: boolean;
   timeOfDay: number;
   world: SerializedWorld;
+  residents?: PersistentResident[];
 }
 
 export interface ArchipelagoMeta {
@@ -430,6 +432,7 @@ export class IslandSaveStore {
           sandboxMode: Boolean(parsed.sandboxMode),
           timeOfDay: typeof parsed.timeOfDay === 'number' ? parsed.timeOfDay : DEFAULT_MIDDAY_TIME,
           world: parsed.world,
+          residents: Array.isArray(parsed.residents) ? parsed.residents : undefined,
         };
       }
       if (parsed.version === 2 && Array.isArray(parsed.chunks)) {

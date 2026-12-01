@@ -21,6 +21,7 @@ import { AppViewMode, HudController } from './ui/HudController';
 
 const QUALITY_STORAGE_KEY = 'pocket_atoll_graphics_quality_v1';
 const TIME_OF_DAY_STORAGE_KEY = 'pocket_atoll_time_of_day_v1';
+const FULL_DAY_CYCLE_SECONDS = 300; // 5 minutes per full 24h day/night cycle
 
 function loadSavedQuality(): GraphicsQuality {
   try {
@@ -135,6 +136,7 @@ async function bootstrap(): Promise<void> {
       sandboxMode: progression.isSandboxMode(),
       timeOfDay: sceneManager.getTimeOfDay(),
       world: world.toJSON(),
+      residents: sceneManager.exportResidents(),
     };
 
     const idx = islands.findIndex((s) => s.slotId === activeSlotId);
@@ -213,7 +215,7 @@ async function bootstrap(): Promise<void> {
     history.clear();
     gestures.setWorld(world);
 
-    sceneManager.enterIslandEditMode(world, true);
+    sceneManager.enterIslandEditMode(world, true, target.residents);
 
     hud.setIslandsList(islands, activeSlotId);
     hud.setViewMode('island', target.name);
@@ -386,6 +388,7 @@ async function bootstrap(): Promise<void> {
         sandboxMode: progression.isSandboxMode(),
         timeOfDay: sceneManager.getTimeOfDay(),
         world: appViewMode === 'island' ? world.toJSON() : current.world,
+        residents: appViewMode === 'island' ? sceneManager.exportResidents() : current.residents,
       });
     },
     onImportIslandFile: async (file) => {
@@ -502,8 +505,42 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  // Persist resident lifecycle changes (births, stage transitions, passing) via debounced autosave
+  sceneManager.setOnResidentsChanged(() => {
+    if (appViewMode !== 'island' || benchPreset) return;
+    if (saveTimer !== null) window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => {
+      void persistActiveIslandNow();
+    }, 1200);
+  });
+
   let frameCount = 0;
+  let lastFrameMs = performance.now();
+  let timePersistAccumSec = 0;
+  let residentPersistAccumSec = 0;
   const animate = (nowMs: number) => {
+    const frameDt = Math.min(0.1, Math.max(0, (nowMs - lastFrameMs) * 0.001));
+    lastFrameMs = nowMs;
+
+    if (!freezeTime && !hud.isTimeDialDragging()) {
+      const nextTime = wrapTimeOfDay(sceneManager.getTimeOfDay() + frameDt / FULL_DAY_CYCLE_SECONDS);
+      sceneManager.setTimeOfDay(nextTime);
+      hud.setTimeOfDayVisual(nextTime);
+      timePersistAccumSec += frameDt;
+      if (timePersistAccumSec >= 5.0) {
+        timePersistAccumSec = 0;
+        saveTimeOfDay(nextTime);
+      }
+    }
+
+    if (!freezeTime && !benchPreset && appViewMode === 'island') {
+      residentPersistAccumSec += frameDt;
+      if (residentPersistAccumSec >= 20.0) {
+        residentPersistAccumSec = 0;
+        void persistActiveIslandNow();
+      }
+    }
+
     const tSec = freezeTime ? 12.4 : nowMs * 0.001;
     sceneManager.renderFrame(tSec);
 

@@ -124,7 +124,7 @@ describe('Phases 2 & 3 — Stackable Modular Timber Blocks & Autonomous Dwelling
     const initialCounts = villagers.getLifeStageCounts();
     expect(initialCounts.baby).toBeGreaterThanOrEqual(1);
     expect(initialCounts.toddler).toBeGreaterThanOrEqual(1);
-    expect(initialCounts.kid).toBeGreaterThanOrEqual(1);
+    expect(initialCounts.child).toBeGreaterThanOrEqual(1);
     expect(initialCounts.adult).toBeGreaterThanOrEqual(1);
     expect(initialCounts.elderly).toBeGreaterThanOrEqual(1);
 
