@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getBiomeSpec, IslandBiomeId } from '../../core/world/BiomeDefinitions';
 import { ChunkedWorld } from '../../core/world/ChunkedWorld';
 import { IslandChunk } from '../../core/world/IslandChunk';
 import {
@@ -127,7 +128,11 @@ function fillPaddedNeighborhood(world: ChunkedWorld, chunk: IslandChunk): boolea
   return true;
 }
 
-export function buildChunkTerrainGeometry(world: ChunkedWorld, chunk: IslandChunk): THREE.BufferGeometry {
+export function buildChunkTerrainGeometry(
+  world: ChunkedWorld,
+  chunk: IslandChunk,
+  biomeId?: IslandBiomeId
+): THREE.BufferGeometry {
   const b: MeshBuilders = {
     positions: [],
     normals: [],
@@ -142,6 +147,10 @@ export function buildChunkTerrainGeometry(world: ChunkedWorld, chunk: IslandChun
     emptyGeo.setIndex([]);
     return emptyGeo;
   }
+
+  const surfaceTints = biomeId ? getBiomeSpec(biomeId).surfaceTints : undefined;
+  const tintFor = (mat: SurfaceMaterial): [number, number, number] =>
+    (surfaceTints && surfaceTints[mat]) || [1, 1, 1];
 
   topMergeVisited.fill(0);
   cellUniformAO.fill(0);
@@ -230,11 +239,12 @@ export function buildChunkTerrainGeometry(world: ChunkedWorld, chunk: IslandChun
 
         b.uvs.push(topUV.u0, topUV.v0, topUV.u0, topUV.v1, topUV.u1, topUV.v1, topUV.u1, topUV.v0);
 
+        const [tr, tg, tb] = tintFor(mat);
         b.colors.push(
-          aoNW * elevTint, aoNW * elevTint, aoNW * elevTint,
-          aoSW * elevTint, aoSW * elevTint, aoSW * elevTint,
-          aoSE * elevTint, aoSE * elevTint, aoSE * elevTint,
-          aoNE * elevTint, aoNE * elevTint, aoNE * elevTint
+          aoNW * elevTint * tr, aoNW * elevTint * tg, aoNW * elevTint * tb,
+          aoSW * elevTint * tr, aoSW * elevTint * tg, aoSW * elevTint * tb,
+          aoSE * elevTint * tr, aoSE * elevTint * tg, aoSE * elevTint * tb,
+          aoNE * elevTint * tr, aoNE * elevTint * tg, aoNE * elevTint * tb
         );
 
         if (aoNW + aoSE > aoSW + aoNE) {
@@ -331,11 +341,12 @@ export function buildChunkTerrainGeometry(world: ChunkedWorld, chunk: IslandChun
           pushNormalizedNormal(b.normals, bE, 1, bS);
           pushNormalizedNormal(b.normals, bE, 1, bN);
           b.uvs.push(topUV.u0, topUV.v0, topUV.u0, topUV.v1, topUV.u1, topUV.v1, topUV.u1, topUV.v0);
+          const [tr, tg, tb] = tintFor(chunk.materials[idx] as SurfaceMaterial);
           b.colors.push(
-            elevTint, elevTint, elevTint,
-            elevTint, elevTint, elevTint,
-            elevTint, elevTint, elevTint,
-            elevTint, elevTint, elevTint
+            elevTint * tr, elevTint * tg, elevTint * tb,
+            elevTint * tr, elevTint * tg, elevTint * tb,
+            elevTint * tr, elevTint * tg, elevTint * tb,
+            elevTint * tr, elevTint * tg, elevTint * tb
           );
           b.indices.push(vStart, vStart + 1, vStart + 2, vStart, vStart + 2, vStart + 3);
         }

@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { PersistentResident, PopulationStats } from '../core/life/ResidentTypes';
 import { DEFAULT_MATERIAL_PACK_ID, MaterialPackId } from '../core/packs/MaterialPackCatalog';
+import { SeasonThemeId } from '../core/seasons/SeasonalEventManager';
 import { resolvePlacementTarget } from '../core/tools/PlacementController';
+import { WeatherController, WeatherState } from '../core/weather/WeatherController';
+import { DEFAULT_BIOME_ID, getBiomeSpec, IslandBiomeId, WeatherType } from '../core/world/BiomeDefinitions';
 import { ChunkedWorld } from '../core/world/ChunkedWorld';
 import {
   BLOCK_WORLD_SIZE,
@@ -33,9 +36,11 @@ import {
 import { TiltShiftComposer } from './postfx/TiltShiftComposer';
 import { getPrefabMetadata } from './prefabs/PrefabCatalog';
 import { VoxelPrefabCatalog } from './prefabs/VoxelPrefabBuilder';
+import { SeasonalDecorationSystem } from './seasons/SeasonalDecorationSystem';
 import { buildChunkTerrainGeometry } from './terrain/ChunkVoxelMesher';
 import { createPixelAtlasTexture } from './textures/PixelAtlasGenerator';
 import { SmoothWaterSystem } from './water/SmoothWaterSystem';
+import { WeatherRenderer } from './weather/WeatherRenderer';
 
 export type GraphicsQuality = 'high' | 'performance';
 
@@ -100,6 +105,7 @@ export class SceneManager {
   private readonly lanternTexture: THREE.DataTexture;
   private readonly sharedShaderUniforms = {
     uTime: { value: 0 },
+    uWindStrength: { value: 0.55 },
     uLanternTex: { value: null as THREE.DataTexture | null },
     uLanternStrength: { value: 0 },
   };
@@ -169,6 +175,30 @@ export class SceneManager {
   private chimneyOrigins: THREE.Vector3[] = [];
   private aquaticLife!: AquaticLifeSystem;
   private villagerSystem!: VillagerSystem;
+  private weatherController!: WeatherController;
+  private weatherRenderer!: WeatherRenderer;
+  private seasonalDecorations!: SeasonalDecorationSystem;
+  private activeBiomeId: IslandBiomeId = DEFAULT_BIOME_ID;
+  private activeSeason: SeasonThemeId = 'none';
+  private lastWeatherType: WeatherType = 'clear';
+  public onWeatherUpdate?: (state: WeatherState) => void;
+  private readonly overcastSkyColor = new THREE.Color('#64768a');
+  private readonly overcastHorizonColor = new THREE.Color('#8e9fae');
+  private readonly lightningColor = new THREE.Color('#e8f2ff');
+  private readonly waterLightingScratch: LightingState = {
+    sunDirection: new THREE.Vector3(0, 1, 0),
+    sunColor: new THREE.Color(),
+    sunIntensity: 1,
+    hemiSkyColor: new THREE.Color(),
+    hemiGroundColor: new THREE.Color(),
+    hemiIntensity: 1,
+    skyZenithColor: new THREE.Color(),
+    skyHorizonColor: new THREE.Color(),
+    waterShallowColor: new THREE.Color(),
+    waterDeepColor: new THREE.Color(),
+    foamColor: new THREE.Color(),
+    lanternGlowStrength: 0,
+  };
   private archipelagoScene: BuiltArchipelagoScene | null = null;
   private readonly archHoverHaloMesh: THREE.Mesh;
   private readonly archHoverHaloMaterial: THREE.ShaderMaterial;
@@ -425,8 +455,13 @@ export class SceneManager {
     this.initAmbientLife();
     this.aquaticLife = new AquaticLifeSystem(this.propCatalog, this.staticPropMaterial);
     this.villagerSystem = new VillagerSystem(this.propCatalog, this.staticPropMaterial);
+    this.weatherController = new WeatherController(DEFAULT_BIOME_ID);
+    this.weatherRenderer = new WeatherRenderer();
+    this.seasonalDecorations = new SeasonalDecorationSystem();
     this.ambientGroup.add(this.aquaticLife.group);
     this.ambientGroup.add(this.villagerSystem.group);
+    this.ambientGroup.add(this.weatherRenderer.group);
+    this.ambientGroup.add(this.seasonalDecorations.group);
 
     // Soft additive sunlit glow halo shown under the hovered island in Archipelago View
     const haloGeo = new THREE.PlaneGeometry(2, 2);
@@ -533,6 +568,7 @@ export class SceneManager {
     mat.customProgramCacheKey = () => `voxel_lit_${animKind}`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.sharedShaderUniforms.uTime;
+      shader.uniforms.uWindStrength = this.sharedShaderUniforms.uWindStrength;
       shader.uniforms.uLanternTex = this.sharedShaderUniforms.uLanternTex;
       shader.uniforms.uLanternStrength = this.sharedShaderUniforms.uLanternStrength;
 
@@ -541,6 +577,7 @@ export class SceneManager {
         /* glsl */ `
         #include <common>
         uniform float uTime;
+        uniform float uWindStrength;
         varying vec3 vLanternWorldPos;
         varying vec3 vLanternWorldNormal;
         `
@@ -557,8 +594,9 @@ export class SceneManager {
             float swayPhase = 0.0;
           #endif
           float heightMask = max(0.0, transformed.y);
-          transformed.x += sin(uTime * 1.45 + swayPhase) * heightMask * 0.028;
-          transformed.z += cos(uTime * 1.15 + swayPhase) * heightMask * 0.02;
+          float windAmp = clamp(uWindStrength, 0.35, 2.4);
+          transformed.x += sin(uTime * (1.25 + windAmp * 0.45) + swayPhase) * heightMask * (0.022 * windAmp);
+          transformed.z += cos(uTime * (1.0 + windAmp * 0.35) + swayPhase) * heightMask * (0.016 * windAmp);
           `
         );
       } else if (animKind === 'float') {
@@ -693,16 +731,29 @@ export class SceneManager {
   }
 
   private applyLightingState(l: LightingState): void {
-    this.sunLight.color.copy(l.sunColor);
-    this.sunLight.intensity = l.sunIntensity;
+    const w = this.weatherController?.getState();
+    const cloud = w ? w.cloudCover : 0;
+    const flash = w ? w.lightningFlash : 0;
+
+    this.sunLight.color.copy(l.sunColor).lerp(this.overcastHorizonColor, cloud * 0.32);
+    if (flash > 0.01) {
+      this.sunLight.color.lerp(this.lightningColor, flash * 0.6);
+    }
+    this.sunLight.intensity = l.sunIntensity * (1 - cloud * 0.36) + flash * 1.5;
     this.updateSunShadowPosition();
 
-    this.hemiLight.color.copy(l.hemiSkyColor);
+    this.hemiLight.color.copy(l.hemiSkyColor).lerp(this.overcastSkyColor, cloud * 0.38);
     this.hemiLight.groundColor.copy(l.hemiGroundColor);
-    this.hemiLight.intensity = l.hemiIntensity;
+    this.hemiLight.intensity = l.hemiIntensity * (1 - cloud * 0.14) + flash * 0.45;
 
-    this.skyDomeMaterial.uniforms.uZenith.value.copy(l.skyZenithColor);
-    this.skyDomeMaterial.uniforms.uHorizon.value.copy(l.skyHorizonColor);
+    this.skyDomeMaterial.uniforms.uZenith.value
+      .copy(l.skyZenithColor)
+      .lerp(this.overcastSkyColor, cloud * 0.48)
+      .lerp(this.lightningColor, flash * 0.35);
+    this.skyDomeMaterial.uniforms.uHorizon.value
+      .copy(l.skyHorizonColor)
+      .lerp(this.overcastHorizonColor, cloud * 0.45)
+      .lerp(this.lightningColor, flash * 0.35);
   }
 
   private updateSunShadowPosition(): void {
@@ -1378,9 +1429,12 @@ export class SceneManager {
   public enterIslandEditMode(
     world: ChunkedWorld,
     animateArrival = true,
-    savedResidents?: ReadonlyArray<PersistentResident>
+    savedResidents?: ReadonlyArray<PersistentResident>,
+    biomeId: IslandBiomeId = DEFAULT_BIOME_ID
   ): void {
     this.archipelagoScene = null;
+    this.activeBiomeId = biomeId;
+    this.weatherController.setBiomeAndSeason(this.activeBiomeId, this.activeSeason);
     this.hoveredArchIslandId = null;
     this.archHoverOpacity = 0;
     this.archHoverHaloMesh.visible = false;
@@ -1409,8 +1463,29 @@ export class SceneManager {
       this.cameraPolar = THREE.MathUtils.degToRad(50);
     }
     this.updateCameraTransform();
+    this.clearChunkMeshes();
+    world.markAllChunksDirty();
     this.syncWorld(world);
     this.villagerSystem.hydrateFromWorld(world, savedResidents, true);
+    this.applyLightingState(this.currentLighting);
+  }
+
+  public setActiveSeason(season: SeasonThemeId): void {
+    this.activeSeason = season;
+    this.weatherController.setBiomeAndSeason(this.activeBiomeId, season);
+    this.seasonalDecorations.syncFromWorld(this.cachedWorldRef, this.activeSeason, !this.isArchipelagoMode());
+  }
+
+  public getWeatherState(): WeatherState {
+    return this.weatherController.getState();
+  }
+
+  public setForcedWeather(weather: WeatherType | null): void {
+    if (weather) {
+      this.weatherController = new WeatherController(this.activeBiomeId, weather);
+      this.weatherController.setBiomeAndSeason(this.activeBiomeId, this.activeSeason);
+      this.applyLightingState(this.currentLighting);
+    }
   }
 
   public exportResidents(): PersistentResident[] {
@@ -1520,7 +1595,11 @@ export class SceneManager {
     for (const chunk of dirtyChunks) {
       const key = ChunkedWorld.chunkKey(chunk.cx, chunk.cz);
       const existing = this.chunkMeshes.get(key);
-      const newGeo = buildChunkTerrainGeometry(world, chunk);
+      const newGeo = buildChunkTerrainGeometry(
+        world,
+        chunk,
+        this.isArchipelagoMode() ? undefined : this.activeBiomeId
+      );
 
       if (existing) {
         existing.geometry.dispose();
@@ -1550,6 +1629,7 @@ export class SceneManager {
       this.waterSystem.syncFromWorld(world);
       this.bakeSmoothCursorHeightfield(world);
       this.villagerSystem.syncFromWorld(world, !this.isArchipelagoMode());
+      this.seasonalDecorations.syncFromWorld(world, this.activeSeason, !this.isArchipelagoMode());
       this.renderer.shadowMap.needsUpdate = true;
       this.deferredStrokeFinalization = false;
     }
@@ -2253,10 +2333,56 @@ export class SceneManager {
     );
     if (!this.isArchipelagoMode()) {
       this.villagerSystem.update(dt, elapsedSeconds, this.cachedWorldRef, this.timeOfDay);
+      const weatherState = this.weatherController.update(dt);
+      this.sharedShaderUniforms.uWindStrength.value = weatherState.windStrength;
+      this.weatherRenderer.update(dt, elapsedSeconds, this.cameraTarget, weatherState);
+      this.seasonalDecorations.update(elapsedSeconds, this.currentLighting.lanternGlowStrength);
+      this.applyLightingState(this.currentLighting);
+      if (
+        weatherState.current !== this.lastWeatherType ||
+        weatherState.thunderTriggered
+      ) {
+        this.lastWeatherType = weatherState.current;
+      }
+      this.onWeatherUpdate?.(weatherState);
+    } else {
+      this.sharedShaderUniforms.uWindStrength.value = 0.55;
+      this.weatherRenderer.group.visible = false;
+    }
+    if (!this.isArchipelagoMode()) {
+      this.weatherRenderer.group.visible = true;
+    }
+
+    // Apply biome water tinting when viewing an individual island
+    const biome = this.isArchipelagoMode() ? null : getBiomeSpec(this.activeBiomeId);
+    const wLight = this.waterLightingScratch;
+    wLight.sunDirection.copy(this.currentLighting.sunDirection);
+    wLight.sunColor.copy(this.currentLighting.sunColor);
+    wLight.sunIntensity = this.currentLighting.sunIntensity;
+    wLight.hemiSkyColor.copy(this.currentLighting.hemiSkyColor);
+    wLight.hemiGroundColor.copy(this.currentLighting.hemiGroundColor);
+    wLight.hemiIntensity = this.currentLighting.hemiIntensity;
+    wLight.skyZenithColor.copy(this.skyDomeMaterial.uniforms.uZenith.value);
+    wLight.skyHorizonColor.copy(this.skyDomeMaterial.uniforms.uHorizon.value);
+    wLight.waterShallowColor.copy(this.currentLighting.waterShallowColor);
+    wLight.waterDeepColor.copy(this.currentLighting.waterDeepColor);
+    wLight.foamColor.copy(this.currentLighting.foamColor);
+    wLight.lanternGlowStrength = this.currentLighting.lanternGlowStrength;
+    if (biome) {
+      wLight.waterShallowColor.setRGB(
+        Math.min(1, wLight.waterShallowColor.r * biome.waterShallowTint[0]),
+        Math.min(1, wLight.waterShallowColor.g * biome.waterShallowTint[1]),
+        Math.min(1, wLight.waterShallowColor.b * biome.waterShallowTint[2])
+      );
+      wLight.waterDeepColor.setRGB(
+        Math.min(1, wLight.waterDeepColor.r * biome.waterDeepTint[0]),
+        Math.min(1, wLight.waterDeepColor.g * biome.waterDeepTint[1]),
+        Math.min(1, wLight.waterDeepColor.b * biome.waterDeepTint[2])
+      );
     }
 
     this.skyDomeMesh.position.copy(this.camera.position);
-    this.waterSystem.update(elapsedSeconds, this.camera, this.currentLighting);
+    this.waterSystem.update(elapsedSeconds, this.camera, wLight);
     this.composer.render(this.scene, this.camera);
   }
 
@@ -2271,6 +2397,8 @@ export class SceneManager {
     }
     this.aquaticLife.dispose();
     this.villagerSystem.dispose();
+    this.weatherRenderer.dispose();
+    this.seasonalDecorations.dispose();
     this.propCatalog.dispose();
     this.atlasTexture.dispose();
     this.lanternTexture.dispose();

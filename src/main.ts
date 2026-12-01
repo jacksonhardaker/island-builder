@@ -3,7 +3,14 @@ import { CozyAudioEngine } from './audio/CozyAudioEngine';
 import { MaterialPackId } from './core/packs/MaterialPackCatalog';
 import { PackEntitlementManager } from './core/packs/PackEntitlementManager';
 import { ProgressionEngine } from './core/progression/ProgressionEngine';
+import {
+  loadSeasonPreference,
+  resolveActiveSeason,
+  saveSeasonPreference,
+  SeasonPreference,
+} from './core/seasons/SeasonalEventManager';
 import { CommandHistory } from './core/tools/CommandHistory';
+import { DEFAULT_BIOME_ID, IslandBiomeId, WeatherType } from './core/world/BiomeDefinitions';
 import { ChunkedWorld } from './core/world/ChunkedWorld';
 import { createStarterIsland } from './core/world/WorldGenerator';
 import {
@@ -130,6 +137,7 @@ async function bootstrap(): Promise<void> {
     const updated: SavedIslandRecord = {
       slotId: existing.slotId,
       name: existing.name,
+      biomeId: existing.biomeId ?? DEFAULT_BIOME_ID,
       createdAt: existing.createdAt ?? existing.updatedAt,
       updatedAt: Date.now(),
       highestUnlockedTier: progression.getHighestUnlockedTier(),
@@ -215,7 +223,8 @@ async function bootstrap(): Promise<void> {
     history.clear();
     gestures.setWorld(world);
 
-    sceneManager.enterIslandEditMode(world, true, target.residents);
+    sceneManager.enterIslandEditMode(world, true, target.residents, target.biomeId ?? DEFAULT_BIOME_ID);
+    hud.setWeatherVisual(sceneManager.getWeatherState().current);
 
     hud.setIslandsList(islands, activeSlotId);
     hud.setViewMode('island', target.name);
@@ -320,6 +329,11 @@ async function bootstrap(): Promise<void> {
         hud.syncArchipelagoLabels(sceneManager.getArchipelagoScreenLabels());
       }
     },
+    onSelectSeasonPreference: (pref: SeasonPreference) => {
+      saveSeasonPreference(pref);
+      const activeSeason = resolveActiveSeason(pref, new Date(), window.location.search);
+      sceneManager.setActiveSeason(activeSeason);
+    },
     onEnterArchipelagoView: () => {
       void enterArchipelagoView();
     },
@@ -329,7 +343,7 @@ async function bootstrap(): Promise<void> {
     onSelectSaveSlot: (slotId) => {
       void enterIslandView(slotId);
     },
-    onCreateNewIsland: async () => {
+    onCreateNewIsland: async (biomeId: IslandBiomeId, customName?: string) => {
       if (appViewMode === 'island') {
         await persistActiveIslandNow();
       }
@@ -337,7 +351,13 @@ async function bootstrap(): Promise<void> {
         highestUnlockedTier: progression.getHighestUnlockedTier(),
         sandboxMode: progression.isSandboxMode(),
       };
-      const created = IslandSaveStore.createNewIslandRecord(islands, meta);
+      const created = IslandSaveStore.createNewIslandRecord(
+        islands,
+        meta,
+        undefined,
+        customName,
+        biomeId
+      );
       const freshWorld = ChunkedWorld.fromJSON(created.world);
       progression.restoreState(meta.highestUnlockedTier, meta.sandboxMode, freshWorld);
       created.world = freshWorld.toJSON();
@@ -413,6 +433,31 @@ async function bootstrap(): Promise<void> {
   });
 
   hud.setIslandsList(islands, activeSlotId);
+  const initialSeasonPref = loadSeasonPreference();
+  const initialActiveSeason = resolveActiveSeason(initialSeasonPref, new Date(), window.location.search);
+  sceneManager.setActiveSeason(initialActiveSeason);
+  hud.setSeasonPreferenceVisual(initialSeasonPref);
+
+  // Optional ?weather=clear|breezy|rain|storm|snow query override for testing
+  const weatherParam = new URLSearchParams(window.location.search).get('weather') as WeatherType | null;
+  if (
+    weatherParam === 'clear' ||
+    weatherParam === 'breezy' ||
+    weatherParam === 'rain' ||
+    weatherParam === 'storm' ||
+    weatherParam === 'snow'
+  ) {
+    sceneManager.setForcedWeather(weatherParam);
+  }
+
+  sceneManager.onWeatherUpdate = (wState) => {
+    hud.setWeatherVisual(wState.current);
+    audio.setWeatherAmbience(wState.rainIntensity, wState.windStrength);
+    if (wState.thunderTriggered) {
+      audio.playDistantThunder();
+    }
+  };
+
   hud.setGraphicsQualityVisual(initialQuality);
   hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay());
   evaluateAndScheduleSave(false);

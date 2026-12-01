@@ -1,3 +1,4 @@
+import { DEFAULT_BIOME_ID, IslandBiomeId } from './BiomeDefinitions';
 import { ChunkedWorld } from './ChunkedWorld';
 import {
   BLOCK_WORLD_SIZE,
@@ -37,108 +38,18 @@ function fbm2D(x: number, z: number, seed: number): number {
   );
 }
 
-export function createStarterIsland(seed = 42): ChunkedWorld {
-  const halfExtent = 64; // 128x128 fine 0.25-unit blocks = 32x32 world units
-  const world = new ChunkedWorld(halfExtent);
+interface StarterPropSpec {
+  prefabId: string;
+  wx: number;
+  wz: number;
+  rot: 0 | 1 | 2 | 3;
+}
 
-  for (let wz = -halfExtent; wz < halfExtent; wz++) {
-    for (let wx = -halfExtent; wx < halfExtent; wx++) {
-      // World-space coordinates (-16..+16) so physical island scale stays cozy & consistent
-      const px = (wx + 0.5) * BLOCK_WORLD_SIZE;
-      const pz = (wz + 0.5) * BLOCK_WORLD_SIZE;
-
-      // Smooth organic dual-lobe island with a sheltered turquoise lagoon cove
-      const dMain = Math.hypot((px + 1.4) / 9.4, (pz + 0.8) / 8.6);
-      const dSpit = Math.hypot((px - 5.6) / 5.4, (pz - 2.6) / 4.8);
-      const dCove = Math.hypot((px - 2.1) / 3.5, (pz - 3.9) / 3.1);
-
-      const nBroad = (fbm2D(px * 0.16, pz * 0.16, seed) - 0.5) * 14.0;
-      const nFine = (valueNoise2D(px * 0.55, pz * 0.55, seed + 109) - 0.5) * 2.6;
-
-      // Smooth bell-shaped elevation profile so beaches and hills rise gradually over dozens of micro-steps!
-      const mainBell = Math.max(0, 1.24 - dMain);
-      const spitBell = Math.max(0, 1.12 - dSpit);
-      const landShape = Math.max(
-        Math.pow(mainBell, 1.35) * 26.0,
-        Math.pow(spitBell, 1.3) * 17.0
-      );
-      const coveDip = Math.pow(Math.max(0, 1.0 - dCove), 1.4) * 13.5;
-
-      let rawSteps = 5.5 + landShape + nBroad + nFine - coveDip;
-
-      // Outside the coastal shoal shelf, taper smoothly down to MIN_HEIGHT_STEPS (0) so outer ocean is 100% uniform!
-      const outerRadial = Math.min(dMain, dSpit);
-      if (outerRadial > 1.08) {
-        const shelfFade = Math.max(0, 1.0 - (outerRadial - 1.08) / 0.28);
-        rawSteps *= shelfFade;
-      }
-
-      let height = Math.max(MIN_HEIGHT_STEPS, Math.min(56, Math.round(rawSteps)));
-
-      // Sculpt a gentle highland meadow basin around world (-3.6, -2.6) cradling a crystal perched pond!
-      const dPond = Math.hypot(px + 3.6, pz + 2.6);
-      const pondRimSteps = 29;
-      const pondWaterSteps = 28;
-      if (dPond < 1.85) {
-        const bowlDepth = Math.cos((dPond / 1.85) * (Math.PI * 0.5)) * 5.2;
-        height = Math.round(pondWaterSteps - 1.2 - bowlDepth);
-      } else if (dPond < 3.4) {
-        // Gentle rounded meadow rim enclosing the pond
-        const rimBlend = Math.sin(((dPond - 1.85) / 1.55) * Math.PI);
-        height = Math.max(height, Math.round(pondRimSteps + rimBlend * 2.4));
-      }
-
-      // Level a cozy 5x5 block cottage garden terrace near world (0.25, -0.75) -> cells (-1..3, -5..-1)
-      const dCottagePlot = Math.hypot(px - 0.25, pz + 0.75);
-      if (dCottagePlot < 1.15) {
-        height = Math.max(height, 26);
-      }
-
-      let waterLevel = height < SEA_LEVEL_STEPS ? SEA_LEVEL_STEPS : 0;
-      let material = SurfaceMaterial.Sand;
-
-      if (dPond < 1.9 && height < pondWaterSteps) {
-        waterLevel = pondWaterSteps;
-        material = SurfaceMaterial.PondBed;
-      } else if (height <= SEA_LEVEL_STEPS + 2) {
-        material = SurfaceMaterial.Sand;
-      } else if (height <= SEA_LEVEL_STEPS + 4) {
-        // Organic sandy-to-grass transition fringe
-        material = fbm2D(px * 0.9, pz * 0.9, seed + 211) > 0.44 ? SurfaceMaterial.Grass : SurfaceMaterial.Sand;
-      } else if (dCottagePlot < 0.95 && dCottagePlot > 0.55 && pz > -0.6) {
-        material = SurfaceMaterial.CobblePath;
-      } else if (height >= 36) {
-        material = fbm2D(px * 0.6, pz * 0.6, seed + 307) > 0.48 ? SurfaceMaterial.LushMeadow : SurfaceMaterial.CliffStone;
-      } else {
-        material = fbm2D(px * 0.5, pz * 0.5, seed + 401) > 0.62 ? SurfaceMaterial.LushMeadow : SurfaceMaterial.Grass;
-      }
-
-      world.setCell(wx, wz, { height, waterLevel, material });
-    }
-  }
-
-  // Place multi-block proportioned props (coordinates in 0.25u fine cells)
-  const starterProps: Array<{ prefabId: string; wx: number; wz: number; rot: 0 | 1 | 2 | 3 }> = [
-    { prefabId: 'cottage', wx: 1, wz: -3, rot: 0 },
-    { prefabId: 'palm_tree', wx: 24, wz: 9, rot: 0 },
-    { prefabId: 'palm_tree', wx: 17, wz: 19, rot: 2 },
-    { prefabId: 'palm_tree', wx: -23, wz: 16, rot: 1 },
-    { prefabId: 'oak_tree', wx: -23, wz: -11, rot: 0 },
-    { prefabId: 'oak_tree', wx: -7, wz: -22, rot: 3 },
-    { prefabId: 'oak_tree', wx: 11, wz: -15, rot: 1 },
-    { prefabId: 'pine_tree', wx: -19, wz: -19, rot: 1 },
-    { prefabId: 'pine_tree', wx: -12, wz: -25, rot: 2 },
-    { prefabId: 'coastal_rock', wx: -31, wz: 5, rot: 2 },
-    { prefabId: 'coastal_rock', wx: 27, wz: 15, rot: 1 },
-    { prefabId: 'lily_pad', wx: -15, wz: -11, rot: 0 },
-    { prefabId: 'lily_pad', wx: -12, wz: -9, rot: 2 },
-    { prefabId: 'lily_pad', wx: -16, wz: -8, rot: 1 },
-  ];
-
-  starterProps.forEach((p, idx) => {
+function placeStarterProps(world: ChunkedWorld, props: StarterPropSpec[], seed: number): void {
+  props.forEach((p, idx) => {
     const h = world.getHeight(p.wx, p.wz);
     const w = world.getWaterLevel(p.wx, p.wz);
-    if (p.prefabId === 'lily_pad') {
+    if (p.prefabId === 'lily_pad' || p.prefabId === 'reeds') {
       if (w > h) {
         world.setEntityAt({
           id: `starter_${idx}`,
@@ -147,7 +58,7 @@ export function createStarterIsland(seed = 42): ChunkedWorld {
           wz: p.wz,
           rotationQuarterTurns: p.rot,
           scaleSeed: hash2D(p.wx, p.wz, seed + idx),
-          autoGenerated: true,
+          autoGenerated: p.prefabId === 'lily_pad',
         });
       }
     } else if (h >= SEA_LEVEL_STEPS && w <= h) {
@@ -161,7 +72,337 @@ export function createStarterIsland(seed = 42): ChunkedWorld {
       });
     }
   });
+}
 
-  world.markAllChunksDirty();
+export function createStarterIsland(seed = 42): ChunkedWorld {
+  return createIslandForBiome(DEFAULT_BIOME_ID, seed);
+}
+
+export function createIslandForBiome(biomeId: IslandBiomeId = DEFAULT_BIOME_ID, seed = 42): ChunkedWorld {
+  const halfExtent = 64; // 128x128 fine 0.25-unit blocks = 32x32 world units
+  const world = new ChunkedWorld(halfExtent);
+
+  for (let wz = -halfExtent; wz < halfExtent; wz++) {
+    for (let wx = -halfExtent; wx < halfExtent; wx++) {
+      const px = (wx + 0.5) * BLOCK_WORLD_SIZE;
+      const pz = (wz + 0.5) * BLOCK_WORLD_SIZE;
+
+      const nBroad = (fbm2D(px * 0.16, pz * 0.16, seed) - 0.5) * 14.0;
+      const nFine = (valueNoise2D(px * 0.55, pz * 0.55, seed + 109) - 0.5) * 2.6;
+
+      let height = MIN_HEIGHT_STEPS;
+      let waterLevel = SEA_LEVEL_STEPS;
+      let material = SurfaceMaterial.Sand;
+
+      if (biomeId === 'nordic_fjord') {
+        // Steep twin rocky headlands framing a deep sheltered fjord inlet
+        const dWest = Math.hypot((px + 3.4) / 6.8, (pz + 0.6) / 9.4);
+        const dEast = Math.hypot((px - 3.8) / 6.2, (pz - 0.8) / 8.8);
+        const dInlet = Math.hypot((px - 0.2) / 2.2, (pz - 5.2) / 5.5);
+        const shape = Math.max(
+          Math.pow(Math.max(0, 1.24 - dWest), 1.15) * 32.0,
+          Math.pow(Math.max(0, 1.2 - dEast), 1.18) * 28.0
+        );
+        const inletCut = Math.pow(Math.max(0, 1.0 - dInlet), 1.25) * 20.0;
+        let raw = 5.0 + shape + nBroad * 1.05 + nFine - inletCut;
+        const outer = Math.min(dWest, dEast);
+        if (outer > 1.08) raw *= Math.max(0, 1.0 - (outer - 1.08) / 0.26);
+        height = Math.max(MIN_HEIGHT_STEPS, Math.min(62, Math.round(raw)));
+        if (Math.hypot(px + 2.8, pz + 1.2) < 1.25) height = Math.max(height, 28);
+        waterLevel = height < SEA_LEVEL_STEPS ? SEA_LEVEL_STEPS : 0;
+        if (height <= SEA_LEVEL_STEPS + 1) material = SurfaceMaterial.CliffStone;
+        else if (height >= 38) material = SurfaceMaterial.CliffStone;
+        else material = fbm2D(px * 0.5, pz * 0.5, seed + 313) > 0.52 ? SurfaceMaterial.LushMeadow : SurfaceMaterial.Grass;
+      } else if (biomeId === 'alpine_snowcap') {
+        // Elevated central snowy peaks & crisp glacial tarn pond
+        const dPeak = Math.hypot((px + 0.8) / 9.8, (pz + 0.4) / 9.2);
+        const dRidge = Math.hypot((px - 4.4) / 5.4, (pz + 3.2) / 5.2);
+        const shape = Math.max(
+          Math.pow(Math.max(0, 1.25 - dPeak), 1.2) * 35.0,
+          Math.pow(Math.max(0, 1.15 - dRidge), 1.25) * 26.0
+        );
+        let raw = 5.5 + shape + nBroad * 1.1 + nFine;
+        const outer = Math.min(dPeak, dRidge);
+        if (outer > 1.08) raw *= Math.max(0, 1.0 - (outer - 1.08) / 0.26);
+        height = Math.max(MIN_HEIGHT_STEPS, Math.min(64, Math.round(raw)));
+
+        const dTarn = Math.hypot(px + 2.8, pz - 2.4);
+        const tarnWater = 27;
+        if (dTarn < 1.9) {
+          height = Math.round(tarnWater - 1.4 - Math.cos((dTarn / 1.9) * (Math.PI * 0.5)) * 4.5);
+        }
+        if (Math.hypot(px - 0.5, pz + 0.5) < 1.2) height = Math.max(height, 28);
+        waterLevel = height < SEA_LEVEL_STEPS ? SEA_LEVEL_STEPS : 0;
+        if (dTarn < 1.9 && height < tarnWater) {
+          waterLevel = tarnWater;
+          material = SurfaceMaterial.PondBed;
+        } else if (height <= SEA_LEVEL_STEPS + 1) {
+          material = SurfaceMaterial.Sand;
+        } else if (height >= 42 && fbm2D(px * 0.7, pz * 0.7, seed + 221) > 0.56) {
+          material = SurfaceMaterial.CliffStone;
+        } else {
+          material = SurfaceMaterial.LushMeadow;
+        }
+      } else if (biomeId === 'desert_oasis') {
+        // Sweeping golden dunes surrounding a central emerald freshwater oasis
+        const dDune = Math.hypot((px - 0.4) / 10.6, (pz - 0.2) / 9.6);
+        const duneWave = Math.sin(px * 0.48 + pz * 0.22 + seed) * 2.4;
+        const shape = Math.pow(Math.max(0, 1.24 - dDune), 1.35) * 23.0;
+        let raw = 6.0 + shape + nBroad * 0.75 + duneWave + nFine * 0.6;
+        if (dDune > 1.08) raw *= Math.max(0, 1.0 - (dDune - 1.08) / 0.26);
+        height = Math.max(MIN_HEIGHT_STEPS, Math.min(48, Math.round(raw)));
+
+        const dOasis = Math.hypot(px - 0.2, pz - 0.2);
+        const oasisWater = 23;
+        if (dOasis < 2.6) {
+          height = Math.round(oasisWater - 1.2 - Math.cos((dOasis / 2.6) * (Math.PI * 0.5)) * 4.8);
+        }
+        if (Math.hypot(px - 4.2, pz + 1.2) < 1.25) height = Math.max(height, 24);
+        waterLevel = height < SEA_LEVEL_STEPS ? SEA_LEVEL_STEPS : 0;
+        if (dOasis < 2.65 && height < oasisWater) {
+          waterLevel = oasisWater;
+          material = SurfaceMaterial.PondBed;
+        } else if (dOasis < 4.1 && height >= oasisWater) {
+          material = SurfaceMaterial.LushMeadow;
+        } else if (height >= 35) {
+          material = SurfaceMaterial.CliffStone;
+        } else {
+          material = SurfaceMaterial.Sand;
+        }
+      } else if (biomeId === 'volcanic_caldera') {
+        // Dramatic horseshoe basalt caldera encircling a deep central lagoon
+        const r = Math.hypot(px, pz);
+        const ringProfile = Math.exp(-Math.pow((r - 6.2) / 3.4, 2)) * 34.0;
+        const mouthAngle = Math.atan2(pz, px);
+        const mouthCut = Math.exp(-Math.pow((mouthAngle - 0.95) / 0.55, 2)) * 22.0;
+        let raw = 4.5 + ringProfile + nBroad * 0.9 + nFine - mouthCut;
+        if (r > 10.6) raw *= Math.max(0, 1.0 - (r - 10.6) / 2.8);
+        height = Math.max(MIN_HEIGHT_STEPS, Math.min(62, Math.round(raw)));
+        if (Math.hypot(px + 5.8, pz + 1.4) < 1.3) height = Math.max(height, 26);
+        waterLevel = height < SEA_LEVEL_STEPS ? SEA_LEVEL_STEPS : 0;
+        if (height <= SEA_LEVEL_STEPS + 2) material = SurfaceMaterial.Sand;
+        else if (height >= 33 || fbm2D(px * 0.65, pz * 0.65, seed + 511) > 0.6) material = SurfaceMaterial.CliffStone;
+        else material = SurfaceMaterial.Grass;
+      } else if (biomeId === 'misty_swamp') {
+        // Low mossy hummocks, winding bayou channels & abundant shallow lily pools
+        const dMarsh = Math.hypot(px / 10.8, pz / 10.2);
+        const hummock = valueNoise2D(px * 0.34, pz * 0.34, seed + 17);
+        const channel = Math.abs(Math.sin(px * 0.28 + valueNoise2D(px * 0.2, pz * 0.2, seed + 9) * 3.0) + pz * 0.08);
+        const shape = Math.pow(Math.max(0, 1.24 - dMarsh), 1.45) * 16.5;
+        let raw = 7.0 + shape + (hummock - 0.45) * 9.5 + nFine * 0.8 - (channel < 0.32 ? 5.5 : 0);
+        if (dMarsh > 1.06) raw *= Math.max(0, 1.0 - (dMarsh - 1.06) / 0.25);
+        height = Math.max(MIN_HEIGHT_STEPS, Math.min(34, Math.round(raw)));
+
+        // Cozy dry mound for starter cabin
+        if (Math.hypot(px + 1.5, pz + 1.5) < 2.2) {
+          height = Math.max(height, 21);
+        }
+        // Shallow inland marsh ponds
+        const dBog = Math.hypot(px - 2.8, pz + 1.8);
+        const bogWater = 19;
+        if (dBog < 2.4) {
+          height = Math.min(height, Math.round(bogWater - 1.2 - Math.cos((dBog / 2.4) * (Math.PI * 0.5)) * 3.0));
+        }
+
+        waterLevel = height < SEA_LEVEL_STEPS ? SEA_LEVEL_STEPS : 0;
+        if (dBog < 2.45 && height < bogWater) {
+          waterLevel = bogWater;
+          material = SurfaceMaterial.PondBed;
+        } else if (height <= SEA_LEVEL_STEPS + 1) {
+          material = SurfaceMaterial.Soil;
+        } else if (fbm2D(px * 0.6, pz * 0.6, seed + 613) > 0.48) {
+          material = SurfaceMaterial.LushMeadow;
+        } else {
+          material = SurfaceMaterial.Grass;
+        }
+      } else {
+        // 'tropical_atoll' (default) and 'autumn_maple' (warm rolling hills + cozy cove)
+        const dMain = Math.hypot((px + 1.4) / 9.4, (pz + 0.8) / 8.6);
+        const dSpit = Math.hypot((px - 5.6) / 5.4, (pz - 2.6) / 4.8);
+        const dCove = Math.hypot((px - 2.1) / 3.5, (pz - 3.9) / 3.1);
+
+        const mainBell = Math.max(0, 1.24 - dMain);
+        const spitBell = Math.max(0, 1.12 - dSpit);
+        const landShape = Math.max(
+          Math.pow(mainBell, 1.35) * (biomeId === 'autumn_maple' ? 29.0 : 26.0),
+          Math.pow(spitBell, 1.3) * 17.0
+        );
+        const coveDip = Math.pow(Math.max(0, 1.0 - dCove), 1.4) * 13.5;
+
+        let rawSteps = 5.5 + landShape + nBroad + nFine - coveDip;
+        const outerRadial = Math.min(dMain, dSpit);
+        if (outerRadial > 1.08) {
+          const shelfFade = Math.max(0, 1.0 - (outerRadial - 1.08) / 0.28);
+          rawSteps *= shelfFade;
+        }
+
+        height = Math.max(MIN_HEIGHT_STEPS, Math.min(56, Math.round(rawSteps)));
+
+        const dPond = Math.hypot(px + 3.6, pz + 2.6);
+        const pondRimSteps = 29;
+        const pondWaterSteps = 28;
+        if (dPond < 1.85) {
+          const bowlDepth = Math.cos((dPond / 1.85) * (Math.PI * 0.5)) * 5.2;
+          height = Math.round(pondWaterSteps - 1.2 - bowlDepth);
+        } else if (dPond < 3.4) {
+          const rimBlend = Math.sin(((dPond - 1.85) / 1.55) * Math.PI);
+          height = Math.max(height, Math.round(pondRimSteps + rimBlend * 2.4));
+        }
+
+        const dCottagePlot = Math.hypot(px - 0.25, pz + 0.75);
+        if (dCottagePlot < 1.15) {
+          height = Math.max(height, 26);
+        }
+
+        waterLevel = height < SEA_LEVEL_STEPS ? SEA_LEVEL_STEPS : 0;
+        if (dPond < 1.9 && height < pondWaterSteps) {
+          waterLevel = pondWaterSteps;
+          material = SurfaceMaterial.PondBed;
+        } else if (height <= SEA_LEVEL_STEPS + 2) {
+          material = SurfaceMaterial.Sand;
+        } else if (height <= SEA_LEVEL_STEPS + 4) {
+          material = fbm2D(px * 0.9, pz * 0.9, seed + 211) > 0.44 ? SurfaceMaterial.Grass : SurfaceMaterial.Sand;
+        } else if (dCottagePlot < 0.95 && dCottagePlot > 0.55 && pz > -0.6) {
+          material = SurfaceMaterial.CobblePath;
+        } else if (height >= 36) {
+          material = fbm2D(px * 0.6, pz * 0.6, seed + 307) > 0.48 ? SurfaceMaterial.LushMeadow : SurfaceMaterial.CliffStone;
+        } else {
+          material = fbm2D(px * 0.5, pz * 0.5, seed + 401) > 0.62 ? SurfaceMaterial.LushMeadow : SurfaceMaterial.Grass;
+        }
+      }
+
+      world.setCell(wx, wz, { height, waterLevel, material });
+    }
+  }
+
+  // Seed biome-appropriate starter flora & cottage
+  if (biomeId === 'nordic_fjord') {
+    placeStarterProps(
+      world,
+      [
+        { prefabId: 'cottage', wx: -11, wz: -5, rot: 1 },
+        { prefabId: 'pine_tree', wx: -20, wz: -14, rot: 0 },
+        { prefabId: 'pine_tree', wx: -16, wz: -22, rot: 2 },
+        { prefabId: 'pine_tree', wx: -24, wz: 6, rot: 1 },
+        { prefabId: 'pine_tree', wx: 15, wz: -12, rot: 3 },
+        { prefabId: 'pine_tree', wx: 21, wz: 4, rot: 0 },
+        { prefabId: 'pine_tree', wx: 12, wz: 12, rot: 2 },
+        { prefabId: 'oak_tree', wx: -14, wz: 12, rot: 1 },
+        { prefabId: 'coastal_rock', wx: -28, wz: -2, rot: 0 },
+        { prefabId: 'coastal_rock', wx: 24, wz: -8, rot: 2 },
+      ],
+      seed
+    );
+  } else if (biomeId === 'alpine_snowcap') {
+    placeStarterProps(
+      world,
+      [
+        { prefabId: 'cottage', wx: 2, wz: -2, rot: 0 },
+        { prefabId: 'pine_tree', wx: -12, wz: -14, rot: 0 },
+        { prefabId: 'pine_tree', wx: -20, wz: -6, rot: 1 },
+        { prefabId: 'pine_tree', wx: 14, wz: -16, rot: 2 },
+        { prefabId: 'pine_tree', wx: 20, wz: -8, rot: 3 },
+        { prefabId: 'pine_tree', wx: 12, wz: 10, rot: 1 },
+        { prefabId: 'pine_tree', wx: -6, wz: -22, rot: 0 },
+        { prefabId: 'pine_tree', wx: -22, wz: 12, rot: 2 },
+        { prefabId: 'coastal_rock', wx: -16, wz: 18, rot: 1 },
+        { prefabId: 'coastal_rock', wx: 22, wz: 8, rot: 3 },
+      ],
+      seed
+    );
+  } else if (biomeId === 'autumn_maple') {
+    placeStarterProps(
+      world,
+      [
+        { prefabId: 'cottage', wx: 1, wz: -3, rot: 0 },
+        { prefabId: 'oak_tree', wx: -22, wz: -10, rot: 0 },
+        { prefabId: 'oak_tree', wx: -7, wz: -22, rot: 2 },
+        { prefabId: 'oak_tree', wx: 12, wz: -14, rot: 1 },
+        { prefabId: 'cherry_tree', wx: 18, wz: 8, rot: 0 },
+        { prefabId: 'cherry_tree', wx: -18, wz: 14, rot: 2 },
+        { prefabId: 'pine_tree', wx: -18, wz: -20, rot: 1 },
+        { prefabId: 'wildflowers', wx: 8, wz: -4, rot: 0 },
+        { prefabId: 'wildflowers', wx: -6, wz: 4, rot: 1 },
+        { prefabId: 'lily_pad', wx: -14, wz: -10, rot: 0 },
+      ],
+      seed
+    );
+  } else if (biomeId === 'desert_oasis') {
+    placeStarterProps(
+      world,
+      [
+        { prefabId: 'cottage', wx: 17, wz: -5, rot: 3 },
+        { prefabId: 'palm_tree', wx: -12, wz: -6, rot: 0 },
+        { prefabId: 'palm_tree', wx: 10, wz: 10, rot: 2 },
+        { prefabId: 'palm_tree', wx: -10, wz: 11, rot: 1 },
+        { prefabId: 'palm_tree', wx: 12, wz: -11, rot: 3 },
+        { prefabId: 'palm_tree', wx: -18, wz: 4, rot: 0 },
+        { prefabId: 'coastal_rock', wx: -24, wz: -12, rot: 1 },
+        { prefabId: 'coastal_rock', wx: 24, wz: 12, rot: 2 },
+        { prefabId: 'lily_pad', wx: 1, wz: 1, rot: 0 },
+        { prefabId: 'lily_pad', wx: -3, wz: 2, rot: 2 },
+        { prefabId: 'reeds', wx: 5, wz: 4, rot: 0 },
+      ],
+      seed
+    );
+  } else if (biomeId === 'volcanic_caldera') {
+    placeStarterProps(
+      world,
+      [
+        { prefabId: 'cottage', wx: -23, wz: -6, rot: 1 },
+        { prefabId: 'pine_tree', wx: -18, wz: -18, rot: 0 },
+        { prefabId: 'pine_tree', wx: 6, wz: -24, rot: 2 },
+        { prefabId: 'oak_tree', wx: 20, wz: -14, rot: 1 },
+        { prefabId: 'palm_tree', wx: -16, wz: 18, rot: 0 },
+        { prefabId: 'coastal_rock', wx: -26, wz: 6, rot: 2 },
+        { prefabId: 'coastal_rock', wx: 24, wz: 2, rot: 0 },
+        { prefabId: 'coastal_rock', wx: -4, wz: -26, rot: 3 },
+      ],
+      seed
+    );
+  } else if (biomeId === 'misty_swamp') {
+    placeStarterProps(
+      world,
+      [
+        { prefabId: 'cottage', wx: -6, wz: -6, rot: 0 },
+        { prefabId: 'willow_tree', wx: -18, wz: -12, rot: 0 },
+        { prefabId: 'willow_tree', wx: 18, wz: -14, rot: 2 },
+        { prefabId: 'willow_tree', wx: -16, wz: 14, rot: 1 },
+        { prefabId: 'willow_tree', wx: 8, wz: 18, rot: 3 },
+        { prefabId: 'oak_tree', wx: -24, wz: 2, rot: 0 },
+        { prefabId: 'pine_tree', wx: 22, wz: 6, rot: 1 },
+        { prefabId: 'lily_pad', wx: 10, wz: -7, rot: 0 },
+        { prefabId: 'lily_pad', wx: 13, wz: -5, rot: 2 },
+        { prefabId: 'lily_pad', wx: 8, wz: -10, rot: 1 },
+        { prefabId: 'reeds', wx: 6, wz: -4, rot: 0 },
+        { prefabId: 'reeds', wx: 15, wz: -9, rot: 2 },
+        { prefabId: 'coastal_rock', wx: -22, wz: -18, rot: 1 },
+      ],
+      seed
+    );
+  } else {
+    // Tropical Atoll default starter
+    placeStarterProps(
+      world,
+      [
+        { prefabId: 'cottage', wx: 1, wz: -3, rot: 0 },
+        { prefabId: 'palm_tree', wx: 24, wz: 9, rot: 0 },
+        { prefabId: 'palm_tree', wx: 17, wz: 19, rot: 2 },
+        { prefabId: 'palm_tree', wx: -23, wz: 16, rot: 1 },
+        { prefabId: 'oak_tree', wx: -23, wz: -11, rot: 0 },
+        { prefabId: 'oak_tree', wx: -7, wz: -22, rot: 3 },
+        { prefabId: 'oak_tree', wx: 11, wz: -15, rot: 1 },
+        { prefabId: 'pine_tree', wx: -19, wz: -19, rot: 1 },
+        { prefabId: 'pine_tree', wx: -12, wz: -25, rot: 2 },
+        { prefabId: 'coastal_rock', wx: -31, wz: 5, rot: 2 },
+        { prefabId: 'coastal_rock', wx: 27, wz: 15, rot: 1 },
+        { prefabId: 'lily_pad', wx: -15, wz: -11, rot: 0 },
+        { prefabId: 'lily_pad', wx: -12, wz: -9, rot: 2 },
+        { prefabId: 'lily_pad', wx: -16, wz: -8, rot: 1 },
+      ],
+      seed
+    );
+  }
+
   return world;
 }

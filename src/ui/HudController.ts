@@ -8,7 +8,10 @@ import {
 import { PackEntitlementManager } from '../core/packs/PackEntitlementManager';
 import { MilestoneTier } from '../core/progression/MilestoneDefinitions';
 import { ProgressionEngine, ProgressionStatus } from '../core/progression/ProgressionEngine';
+import { SeasonPreference } from '../core/seasons/SeasonalEventManager';
 import { SculptToolId } from '../core/tools/TerrainSculptor';
+import { getWeatherLabel } from '../core/weather/WeatherController';
+import { BIOME_CATALOG, DEFAULT_BIOME_ID, IslandBiomeId, WeatherType } from '../core/world/BiomeDefinitions';
 import { ViewportControlMode } from '../input/GestureController';
 import {
   DEFAULT_MIDDAY_TIME,
@@ -48,10 +51,11 @@ export interface HudCallbacks {
   onToggleMute: () => boolean;
   onTimeOfDayChange: (t: number) => void;
   onSelectGraphicsQuality: (quality: GraphicsQuality) => void;
+  onSelectSeasonPreference: (pref: SeasonPreference) => void;
   onEnterArchipelagoView: () => void;
   onHoverArchipelagoIsland?: (slotId: string | null) => void;
   onSelectSaveSlot: (slotId: string) => void;
-  onCreateNewIsland: () => void;
+  onCreateNewIsland: (biomeId: IslandBiomeId, customName?: string) => void;
   onDeleteIsland: (slotId: string) => void;
   onExportIsland: () => void;
   onImportIslandFile: (file: File) => void;
@@ -114,6 +118,8 @@ export class HudController {
   private islandsList: SavedIslandRecord[] = [];
   private pendingDeleteSlotId: string | null = null;
   private graphicsQuality: GraphicsQuality = 'performance';
+  private seasonPreference: SeasonPreference = 'auto';
+  private selectedNewBiomeId: IslandBiomeId = DEFAULT_BIOME_ID;
   private milestonePopoverOpen = false;
   private saveModalOpen = false;
   private toastTimer: number | null = null;
@@ -126,6 +132,9 @@ export class HudController {
   private milestoneBtn!: HTMLButtonElement;
   private milestonePopover!: HTMLElement;
   private saveModal!: HTMLElement;
+  private biomeModal!: HTMLElement;
+  private biomeNameInput!: HTMLInputElement;
+  private weatherBadge!: HTMLElement;
   private toastEl!: HTMLElement;
   private pwaUpdateToast!: HTMLElement;
   private pwaReloadBtn!: HTMLButtonElement;
@@ -197,41 +206,44 @@ export class HudController {
           </button>
         </div>
 
-        <div
-          class="time-dial"
-          id="time-dial"
-          role="slider"
-          aria-label="Time of day cycle"
-          aria-valuemin="0"
-          aria-valuemax="1"
-          aria-valuenow="${DEFAULT_MIDDAY_TIME.toFixed(3)}"
-          aria-valuetext="Midday"
-          tabindex="0"
-        >
-          <svg class="time-dial-svg" viewBox="0 0 112 112" aria-hidden="true">
-            <circle class="time-dial-track" cx="56" cy="56" r="37" />
-            <circle class="time-dial-highlight-arc" id="time-dial-highlight-arc" cx="56" cy="56" r="37" />
-          </svg>
-          <span class="time-dial-center-label" id="time-dial-center-label">Midday</span>
-          ${TIME_PRESETS.map((p, idx) => {
-            const rad = (p.dialAngleDeg * Math.PI) / 180;
-            const leftPct = (50 + Math.cos(rad) * 33.04).toFixed(2);
-            const topPct = (50 + Math.sin(rad) * 33.04).toFixed(2);
-            return `
-              <button
-                type="button"
-                class="time-dial-station"
-                data-time="${p.t}"
-                data-index="${idx}"
-                data-angle="${p.dialAngleDeg}"
-                style="left:${leftPct}%;top:${topPct}%;"
-                title="${p.label}"
-                aria-label="${p.label}"
-              >
-                ${renderWeatherIcon(p.icon, 'wi-icon')}
-              </button>
-            `;
-          }).join('')}
+        <div class="time-weather-stack">
+          <div
+            class="time-dial"
+            id="time-dial"
+            role="slider"
+            aria-label="Time of day cycle"
+            aria-valuemin="0"
+            aria-valuemax="1"
+            aria-valuenow="${DEFAULT_MIDDAY_TIME.toFixed(3)}"
+            aria-valuetext="Midday"
+            tabindex="0"
+          >
+            <svg class="time-dial-svg" viewBox="0 0 112 112" aria-hidden="true">
+              <circle class="time-dial-track" cx="56" cy="56" r="37" />
+              <circle class="time-dial-highlight-arc" id="time-dial-highlight-arc" cx="56" cy="56" r="37" />
+            </svg>
+            <span class="time-dial-center-label" id="time-dial-center-label">Midday</span>
+            ${TIME_PRESETS.map((p, idx) => {
+              const rad = (p.dialAngleDeg * Math.PI) / 180;
+              const leftPct = (50 + Math.cos(rad) * 33.04).toFixed(2);
+              const topPct = (50 + Math.sin(rad) * 33.04).toFixed(2);
+              return `
+                <button
+                  type="button"
+                  class="time-dial-station"
+                  data-time="${p.t}"
+                  data-index="${idx}"
+                  data-angle="${p.dialAngleDeg}"
+                  style="left:${leftPct}%;top:${topPct}%;"
+                  title="${p.label}"
+                  aria-label="${p.label}"
+                >
+                  ${renderWeatherIcon(p.icon, 'wi-icon')}
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="weather-status-pill hidden" id="weather-status-pill" aria-live="polite">Clear</div>
         </div>
 
         <div class="action-cluster">
@@ -309,6 +321,19 @@ export class HudController {
             </div>
           </div>
 
+          <div class="quality-section">
+            <div class="quality-label-row">
+              <span class="quality-heading">${renderGameIcon('sparkles', 'gi-icon gi-xs')} <span>Seasonal Decorations</span></span>
+              <span class="quality-sub" id="season-desc">Auto matches calendar (Dec Xmas, Oct Halloween)</span>
+            </div>
+            <div class="quality-toggle season-toggle" role="group" aria-label="Seasonal decorations">
+              <button class="season-btn ${this.seasonPreference === 'auto' ? 'active' : ''}" data-season="auto">Auto</button>
+              <button class="season-btn ${this.seasonPreference === 'christmas' ? 'active' : ''}" data-season="christmas">Xmas</button>
+              <button class="season-btn ${this.seasonPreference === 'halloween' ? 'active' : ''}" data-season="halloween">Halloween</button>
+              <button class="season-btn ${this.seasonPreference === 'off' ? 'active' : ''}" data-season="off">Off</button>
+            </div>
+          </div>
+
           <p class="modal-sub">Ecosystem milestones are shared across your archipelago. Select an island or create a new one:</p>
           <div class="slot-list" id="slot-list"></div>
           <div class="modal-actions">
@@ -329,6 +354,51 @@ export class HudController {
               <span>Import</span>
               <input type="file" id="input-import-json" accept="application/json,.json" hidden />
             </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-backdrop hidden" id="biome-modal">
+        <div class="modal-card biome-modal-card">
+          <div class="modal-header">
+            <h3>Choose Island Biome</h3>
+            <button class="close-btn" id="btn-close-biome-modal" aria-label="Close">
+              ${renderGameIcon('cancel', 'gi-icon gi-sm')}
+            </button>
+          </div>
+          <p class="modal-sub">Pick a biome to shape your new island's terrain, palette, flora, and dynamic weather:</p>
+          <div class="biome-grid" id="biome-grid">
+            ${BIOME_CATALOG.map((b) => {
+              const [c1, c2, c3] = b.swatchColors;
+              return `
+                <button
+                  type="button"
+                  class="biome-card ${b.id === this.selectedNewBiomeId ? 'active' : ''}"
+                  data-biome="${b.id}"
+                >
+                  <span class="biome-swatch" aria-hidden="true">
+                    <span style="background:${c1}"></span>
+                    <span style="background:${c2}"></span>
+                    <span style="background:${c3}"></span>
+                  </span>
+                  <span class="biome-card-body">
+                    <span class="biome-card-title">${b.name}</span>
+                    <span class="biome-card-desc">${b.tagline}</span>
+                  </span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="biome-name-row">
+            <label for="biome-island-name">Island Name</label>
+            <input type="text" id="biome-island-name" class="biome-name-input" maxlength="28" placeholder="Auto-generated name" />
+          </div>
+          <div class="modal-actions">
+            <button class="secondary-btn" id="btn-cancel-biome">Cancel</button>
+            <button class="secondary-btn primary-accent-btn" id="btn-confirm-create-island">
+              ${renderGameIcon('sprout', 'gi-icon gi-sm')}
+              <span>Create Island</span>
+            </button>
           </div>
         </div>
       </div>
@@ -392,6 +462,9 @@ export class HudController {
     this.milestoneBtn = this.root.querySelector('#btn-milestone')!;
     this.milestonePopover = this.root.querySelector('#milestone-popover')!;
     this.saveModal = this.root.querySelector('#save-modal')!;
+    this.biomeModal = this.root.querySelector('#biome-modal')!;
+    this.biomeNameInput = this.root.querySelector('#biome-island-name')!;
+    this.weatherBadge = this.root.querySelector('#weather-status-pill')!;
     this.toastEl = this.root.querySelector('#milestone-toast')!;
     this.pwaUpdateToast = this.root.querySelector('#pwa-update-toast')!;
     this.pwaReloadBtn = this.root.querySelector('#btn-pwa-reload')!;
@@ -503,15 +576,40 @@ export class HudController {
       }
     });
 
-    this.root.querySelector('#btn-new-island')!.addEventListener('click', () => {
+    const openBiomeModal = () => {
       this.pendingDeleteSlotId = null;
       this.saveModalOpen = false;
       this.saveModal.classList.add('hidden');
-      this.callbacks.onCreateNewIsland();
+      this.biomeNameInput.value = '';
+      this.biomeModal.classList.remove('hidden');
+    };
+
+    const closeBiomeModal = () => {
+      this.biomeModal.classList.add('hidden');
+    };
+
+    this.root.querySelector('#btn-new-island')!.addEventListener('click', openBiomeModal);
+    this.root.querySelector('#btn-arch-new-island')!.addEventListener('click', openBiomeModal);
+    this.root.querySelector('#btn-close-biome-modal')!.addEventListener('click', closeBiomeModal);
+    this.root.querySelector('#btn-cancel-biome')!.addEventListener('click', closeBiomeModal);
+    this.biomeModal.addEventListener('click', (e) => {
+      if (e.target === this.biomeModal) closeBiomeModal();
     });
 
-    this.root.querySelector('#btn-arch-new-island')!.addEventListener('click', () => {
-      this.callbacks.onCreateNewIsland();
+    this.root.querySelectorAll<HTMLButtonElement>('.biome-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const biome = (card.dataset.biome as IslandBiomeId) || DEFAULT_BIOME_ID;
+        this.selectedNewBiomeId = biome;
+        this.root.querySelectorAll('.biome-card').forEach((c) => c.classList.remove('active'));
+        card.classList.add('active');
+      });
+    });
+
+    this.root.querySelector('#btn-confirm-create-island')!.addEventListener('click', () => {
+      const customName = this.biomeNameInput.value.trim() || undefined;
+      const chosenBiome = this.selectedNewBiomeId;
+      closeBiomeModal();
+      this.callbacks.onCreateNewIsland(chosenBiome, customName);
     });
 
     this.root.querySelector('#btn-export-json')!.addEventListener('click', () => {
@@ -523,6 +621,14 @@ export class HudController {
         const q = (btn.dataset.quality as GraphicsQuality) || 'performance';
         this.setGraphicsQualityVisual(q);
         this.callbacks.onSelectGraphicsQuality(q);
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('.season-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pref = (btn.dataset.season as SeasonPreference) || 'auto';
+        this.setSeasonPreferenceVisual(pref);
+        this.callbacks.onSelectSeasonPreference(pref);
       });
     });
 
@@ -564,6 +670,7 @@ export class HudController {
     this.undoBtn.classList.toggle('hidden', inArch);
     this.redoBtn.classList.toggle('hidden', inArch);
     this.archipelagoBtn.classList.toggle('hidden', inArch);
+    this.weatherBadge.classList.toggle('hidden', inArch);
 
     this.archipelagoLabelsLayer.classList.toggle('hidden', !inArch);
     this.archipelagoFooter.classList.toggle('hidden', !inArch);
@@ -678,6 +785,20 @@ export class HudController {
 
   public setTimeOfDayVisual(timeOfDay: number): void {
     this.updateTimeDialVisual(timeOfDay);
+  }
+
+  public setWeatherVisual(weather: WeatherType): void {
+    const label = getWeatherLabel(weather);
+    if (this.weatherBadge.textContent !== label) {
+      this.weatherBadge.textContent = label;
+    }
+  }
+
+  public setSeasonPreferenceVisual(pref: SeasonPreference): void {
+    this.seasonPreference = pref;
+    this.root.querySelectorAll<HTMLButtonElement>('.season-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.season === pref);
+    });
   }
 
   public isTimeDialDragging(): boolean {

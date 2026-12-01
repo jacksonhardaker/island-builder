@@ -9,6 +9,8 @@ export class CozyAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private surfGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainFilter: BiquadFilterNode | null = null;
   private muted = false;
   private initialized = false;
   private lastPluckTimeMs = 0;
@@ -34,6 +36,7 @@ export class CozyAudioEngine {
     this.masterGain.connect(this.ctx.destination);
 
     this.startOceanSurfLoop();
+    this.startRainAmbienceLoop();
     this.initialized = true;
   }
 
@@ -99,6 +102,70 @@ export class CozyAudioEngine {
 
     noiseSource.start();
     lfo.start();
+  }
+
+  private startRainAmbienceLoop(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const sampleRate = this.ctx.sampleRate;
+    const length = sampleRate * 3;
+    const buffer = this.ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+
+    let prev = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      prev = prev * 0.55 + white * 0.45;
+      data[i] = prev * 0.06;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    this.rainFilter = this.ctx.createBiquadFilter();
+    this.rainFilter.type = 'bandpass';
+    this.rainFilter.frequency.value = 1150;
+    this.rainFilter.Q.value = 0.65;
+
+    this.rainGain = this.ctx.createGain();
+    this.rainGain.gain.value = 0.0;
+
+    src.connect(this.rainFilter);
+    this.rainFilter.connect(this.rainGain);
+    this.rainGain.connect(this.masterGain);
+    src.start();
+  }
+
+  public setWeatherAmbience(rainIntensity: number, windStrength: number): void {
+    if (!this.ctx || !this.rainGain || !this.rainFilter || this.muted) return;
+    const targetGain = Math.max(0, Math.min(0.22, rainIntensity * 0.18 + Math.max(0, windStrength - 1.2) * 0.03));
+    const targetFreq = 900 + rainIntensity * 550;
+    this.rainGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.35);
+    this.rainFilter.frequency.setTargetAtTime(targetFreq, this.ctx.currentTime, 0.35);
+  }
+
+  public playDistantThunder(): void {
+    if (this.muted || !this.initialized || !this.ctx || !this.masterGain) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(64, t);
+    osc.frequency.exponentialRampToValueAtTime(34, t + 1.4);
+
+    filter.type = 'lowpass';
+    filter.frequency.value = 140;
+
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(0.09, t + 0.18);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 1.65);
   }
 
   public playSculptNote(heightSteps: number, kind: 'land' | 'water' | 'smooth' = 'land'): void {

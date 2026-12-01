@@ -1,11 +1,13 @@
 import { PersistentResident } from '../core/life/ResidentTypes';
-import { createStarterIsland } from '../core/world/WorldGenerator';
+import { DEFAULT_BIOME_ID, getBiomeSpec, IslandBiomeId, isValidBiomeId } from '../core/world/BiomeDefinitions';
+import { createIslandForBiome } from '../core/world/WorldGenerator';
 import { SerializedWorld } from '../core/world/types';
 import { DEFAULT_MIDDAY_TIME } from '../render/lighting/TimeOfDayPresets';
 
 export interface SavedIslandRecord {
   slotId: string;
   name: string;
+  biomeId?: IslandBiomeId;
   createdAt?: number;
   updatedAt: number;
   highestUnlockedTier: number;
@@ -277,15 +279,19 @@ export class IslandSaveStore {
     return list;
   }
 
-  public static pickNextIslandName(existingIslands: ReadonlyArray<{ name: string }>): string {
+  public static pickNextIslandName(
+    existingIslands: ReadonlyArray<{ name: string }>,
+    biomeId?: IslandBiomeId
+  ): string {
     const used = new Set(existingIslands.map((i) => i.name.toLowerCase()));
-    for (const candidate of ISLAND_NAME_POOL) {
+    const pool = biomeId ? [...getBiomeSpec(biomeId).namePool, ...ISLAND_NAME_POOL] : ISLAND_NAME_POOL;
+    for (const candidate of pool) {
       if (!used.has(candidate.toLowerCase())) {
         return candidate;
       }
     }
-    const cycle = ISLAND_NAME_POOL[existingIslands.length % ISLAND_NAME_POOL.length];
-    const num = Math.floor(existingIslands.length / ISLAND_NAME_POOL.length) + 2;
+    const cycle = pool[existingIslands.length % pool.length];
+    const num = Math.floor(existingIslands.length / pool.length) + 2;
     return `${cycle} ${num}`;
   }
 
@@ -293,7 +299,8 @@ export class IslandSaveStore {
     existingIslands: ReadonlyArray<{ name: string }>,
     sharedMeta: ArchipelagoMeta,
     customSeed?: number,
-    customName?: string
+    customName?: string,
+    biomeId: IslandBiomeId = DEFAULT_BIOME_ID
   ): SavedIslandRecord {
     const now = Date.now();
     const randSuffix = Math.floor(Math.random() * 1_000_000)
@@ -302,12 +309,14 @@ export class IslandSaveStore {
     const seed =
       customSeed ??
       (((now * 1664525 + existingIslands.length * 1013904223 + Math.floor(Math.random() * 99991)) >>> 0) % 99991) + 17;
-    const name = customName?.trim() || IslandSaveStore.pickNextIslandName(existingIslands);
-    const world = createStarterIsland(seed);
+    const safeBiome = isValidBiomeId(biomeId) ? biomeId : DEFAULT_BIOME_ID;
+    const name = customName?.trim() || IslandSaveStore.pickNextIslandName(existingIslands, safeBiome);
+    const world = createIslandForBiome(safeBiome, seed);
 
     return {
       slotId: `island_${now}_${randSuffix}`,
       name,
+      biomeId: safeBiome,
       createdAt: now,
       updatedAt: now,
       highestUnlockedTier: sharedMeta.highestUnlockedTier,
@@ -425,6 +434,7 @@ export class IslandSaveStore {
         return {
           slotId: targetSlotId,
           name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : fallbackName,
+          biomeId: isValidBiomeId(parsed.biomeId) ? parsed.biomeId : DEFAULT_BIOME_ID,
           createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : now,
           updatedAt: now,
           highestUnlockedTier:

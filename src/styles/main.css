@@ -282,6 +282,30 @@ body,
   gap: 6px;
 }
 
+.time-weather-stack {
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.weather-status-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(240, 248, 255, 0.85);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(8, 22, 34, 0.22);
+}
+
 .time-dial {
   justify-self: center;
 }
@@ -1376,16 +1400,148 @@ body,
   width: 100%;
 }
 
+/* Biome Picker Modal & Season Setting Buttons */
+.biome-modal-card {
+  max-width: 540px;
+}
+
+.biome-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.biome-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 24, 38, 0.58);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+
+.biome-card:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.biome-card.active {
+  background: var(--accent-bg);
+  border-color: rgba(255, 224, 158, 0.78);
+  box-shadow: 0 0 0 1px rgba(255, 224, 158, 0.28);
+}
+
+.biome-swatch {
+  display: flex;
+  flex-direction: column;
+  width: 24px;
+  height: 36px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.biome-swatch > span {
+  flex: 1 1 0;
+  width: 100%;
+}
+
+.biome-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.biome-card-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.biome-card.active .biome-card-title {
+  color: var(--accent-warm);
+}
+
+.biome-card-desc {
+  font-size: 10.5px;
+  line-height: 1.28;
+  color: var(--text-muted);
+}
+
+.biome-name-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.biome-name-input {
+  flex: 1;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(8, 18, 28, 0.65);
+  color: var(--text-main);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.biome-name-input:focus {
+  border-color: rgba(255, 224, 158, 0.7);
+}
+
+.season-toggle {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.season-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 8px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.season-btn.active {
+  background: var(--accent-bg);
+  color: var(--accent-warm);
+}
+
 @media (max-width: 720px) {
   .hud-topbar {
     grid-template-columns: 1fr auto;
   }
 
-  .time-dial {
+  .time-weather-stack {
     grid-column: 1 / -1;
     justify-self: center;
+  }
+
+  .time-dial {
     width: 96px;
     height: 96px;
+  }
+
+  .biome-grid {
+    grid-template-columns: 1fr;
   }
 
   .time-dial-station {
