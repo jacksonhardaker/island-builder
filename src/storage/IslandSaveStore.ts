@@ -1,5 +1,6 @@
 import { createStarterIsland } from '../core/world/WorldGenerator';
 import { SerializedWorld } from '../core/world/types';
+import { DEFAULT_MIDDAY_TIME } from '../render/lighting/TimeOfDayPresets';
 
 export interface SavedIslandRecord {
   slotId: string;
@@ -309,7 +310,7 @@ export class IslandSaveStore {
       updatedAt: now,
       highestUnlockedTier: sharedMeta.highestUnlockedTier,
       sandboxMode: sharedMeta.sandboxMode,
-      timeOfDay: 0.33,
+      timeOfDay: DEFAULT_MIDDAY_TIME,
       world: world.toJSON(),
     };
   }
@@ -427,7 +428,7 @@ export class IslandSaveStore {
           highestUnlockedTier:
             typeof parsed.highestUnlockedTier === 'number' ? parsed.highestUnlockedTier : 0,
           sandboxMode: Boolean(parsed.sandboxMode),
-          timeOfDay: typeof parsed.timeOfDay === 'number' ? parsed.timeOfDay : 0.33,
+          timeOfDay: typeof parsed.timeOfDay === 'number' ? parsed.timeOfDay : DEFAULT_MIDDAY_TIME,
           world: parsed.world,
         };
       }
@@ -440,7 +441,7 @@ export class IslandSaveStore {
           updatedAt: now,
           highestUnlockedTier: 0,
           sandboxMode: false,
-          timeOfDay: 0.33,
+          timeOfDay: DEFAULT_MIDDAY_TIME,
           world: parsed as unknown as SerializedWorld,
         };
       }

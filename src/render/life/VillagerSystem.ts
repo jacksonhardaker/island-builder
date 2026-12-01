@@ -1058,7 +1058,8 @@ export class VillagerSystem {
       this.syncInstanceColors();
     }
 
-    const isEvening = timeOfDay >= 0.62 || timeOfDay <= 0.12;
+    // Dusk -> Night -> Dawn spans roughly 0.45 .. 0.90 in the 6-stage circular cycle
+    const isEvening = timeOfDay >= 0.45 && timeOfDay <= 0.9;
     const baseFigureScale = 1.35;
 
     const indexById = new Map<string, number>();

@@ -10,11 +10,18 @@ import { MilestoneTier } from '../core/progression/MilestoneDefinitions';
 import { ProgressionEngine, ProgressionStatus } from '../core/progression/ProgressionEngine';
 import { SculptToolId } from '../core/tools/TerrainSculptor';
 import { ViewportControlMode } from '../input/GestureController';
-import { TIME_PRESETS } from '../render/lighting/TimeOfDayPresets';
+import {
+  DEFAULT_MIDDAY_TIME,
+  dialAngleRadToTime,
+  TIME_PRESETS,
+  timeToDialAngleDeg,
+  wrapTimeOfDay,
+} from '../render/lighting/TimeOfDayPresets';
 import { BuildSubCategory, PREFAB_CATALOG, PrefabMetadata } from '../render/prefabs/PrefabCatalog';
 import { GraphicsQuality } from '../render/SceneManager';
 import { SavedIslandRecord } from '../storage/IslandSaveStore';
 import { GameIconName, renderGameIcon } from './GameIcons';
+import { renderWeatherIcon } from './WeatherIcons';
 
 export type DockCategory = 'sculpt' | 'paint' | 'flora' | 'buildings';
 export type AppViewMode = 'archipelago' | 'island';
@@ -124,7 +131,10 @@ export class HudController {
   private pwaReloadBtn!: HTMLButtonElement;
   private pwaDismissBtn!: HTMLButtonElement;
   private pwaReloadAction: (() => Promise<void>) | null = null;
-  private timeSlider!: HTMLInputElement;
+  private timeDial!: HTMLElement;
+  private timeDialHighlightArc!: SVGCircleElement;
+  private timeDialCenterLabel!: HTMLElement;
+  private currentTimeOfDay = DEFAULT_MIDDAY_TIME;
   private hintBanner!: HTMLElement;
   private sizeGroup!: HTMLElement;
   private buildSubRow!: HTMLElement;
@@ -186,27 +196,41 @@ export class HudController {
           </button>
         </div>
 
-        <div class="lighting-bar" role="group" aria-label="Time of day lighting">
-          <div class="time-presets">
-            ${TIME_PRESETS.map(
-              (p, idx) =>
-                `<button class="preset-chip" data-time="${p.t}" data-index="${idx}" title="${p.label}">
-                  <span class="preset-chip-fill" aria-hidden="true"></span>
-                  <span class="preset-chip-label">${p.label}</span>
-                </button>`
-            ).join('')}
-          </div>
-          <div class="time-slider-row">
-            <input
-              type="range"
-              class="time-slider"
-              min="0"
-              max="1"
-              step="0.005"
-              value="0.33"
-              aria-label="Sun position scrubber"
-            />
-          </div>
+        <div
+          class="time-dial"
+          id="time-dial"
+          role="slider"
+          aria-label="Time of day cycle"
+          aria-valuemin="0"
+          aria-valuemax="1"
+          aria-valuenow="${DEFAULT_MIDDAY_TIME.toFixed(3)}"
+          aria-valuetext="Midday"
+          tabindex="0"
+        >
+          <svg class="time-dial-svg" viewBox="0 0 112 112" aria-hidden="true">
+            <circle class="time-dial-track" cx="56" cy="56" r="37" />
+            <circle class="time-dial-highlight-arc" id="time-dial-highlight-arc" cx="56" cy="56" r="37" />
+          </svg>
+          <span class="time-dial-center-label" id="time-dial-center-label">Midday</span>
+          ${TIME_PRESETS.map((p, idx) => {
+            const rad = (p.dialAngleDeg * Math.PI) / 180;
+            const leftPct = (50 + Math.cos(rad) * 33.04).toFixed(2);
+            const topPct = (50 + Math.sin(rad) * 33.04).toFixed(2);
+            return `
+              <button
+                type="button"
+                class="time-dial-station"
+                data-time="${p.t}"
+                data-index="${idx}"
+                data-angle="${p.dialAngleDeg}"
+                style="left:${leftPct}%;top:${topPct}%;"
+                title="${p.label}"
+                aria-label="${p.label}"
+              >
+                ${renderWeatherIcon(p.icon, 'wi-icon')}
+              </button>
+            `;
+          }).join('')}
         </div>
 
         <div class="action-cluster">
@@ -371,7 +395,9 @@ export class HudController {
     this.pwaUpdateToast = this.root.querySelector('#pwa-update-toast')!;
     this.pwaReloadBtn = this.root.querySelector('#btn-pwa-reload')!;
     this.pwaDismissBtn = this.root.querySelector('#btn-pwa-dismiss')!;
-    this.timeSlider = this.root.querySelector('.time-slider')!;
+    this.timeDial = this.root.querySelector('#time-dial')!;
+    this.timeDialHighlightArc = this.root.querySelector('#time-dial-highlight-arc')!;
+    this.timeDialCenterLabel = this.root.querySelector('#time-dial-center-label')!;
     this.hintBanner = this.root.querySelector('#tool-hint-text')!;
     this.sizeGroup = this.root.querySelector('#size-group')!;
     this.buildSubRow = this.root.querySelector('#build-subtabs')!;
@@ -510,21 +536,8 @@ export class HudController {
       }
     });
 
-    this.root.querySelectorAll<HTMLButtonElement>('.preset-chip').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        const t = Number(chip.dataset.time ?? 0.33);
-        this.timeSlider.value = String(t);
-        this.updateActiveTimeChip(t);
-        this.callbacks.onTimeOfDayChange(t);
-      });
-    });
-
-    this.timeSlider.addEventListener('input', () => {
-      const t = Number(this.timeSlider.value);
-      this.updateActiveTimeChip(t);
-      this.callbacks.onTimeOfDayChange(t);
-    });
-    this.updateActiveTimeChip(0.33);
+    this.bindTimeDialEvents();
+    this.updateTimeDialVisual(this.currentTimeOfDay);
 
     this.undoBtn.addEventListener('click', () => this.callbacks.onUndo());
     this.redoBtn.addEventListener('click', () => this.callbacks.onRedo());
@@ -659,8 +672,7 @@ export class HudController {
 
   public setActiveSlotVisual(slotId: string, timeOfDay: number, _islandName?: string): void {
     this.activeSlotId = slotId;
-    this.timeSlider.value = String(timeOfDay);
-    this.updateActiveTimeChip(timeOfDay);
+    this.updateTimeDialVisual(timeOfDay);
   }
 
   public setGraphicsQualityVisual(quality: GraphicsQuality): void {
@@ -1001,52 +1013,139 @@ export class HudController {
     }, 4600);
   }
 
-  private updateActiveTimeChip(t: number): void {
-    const clamped = Math.max(0, Math.min(1, t));
-    const maxSeg = TIME_PRESETS.length - 1;
-    let u = 0;
-    for (let k = 0; k < maxSeg; k++) {
-      const t0 = TIME_PRESETS[k].t;
-      const t1 = TIME_PRESETS[k + 1].t;
-      if (clamped >= t0 && clamped <= t1) {
-        u = k + (clamped - t0) / Math.max(0.0001, t1 - t0);
-        break;
+  private bindTimeDialEvents(): void {
+    let activePointerId: number | null = null;
+    let downX = 0;
+    let downY = 0;
+    let dragged = false;
+    let downStationTime: number | null = null;
+
+    const timeFromPointer = (clientX: number, clientY: number): number => {
+      const rect = this.timeDial.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      const angleRad = Math.atan2(clientY - cy, clientX - cx);
+      return dialAngleRadToTime(angleRad);
+    };
+
+    const applyTime = (t: number) => {
+      const wrapped = wrapTimeOfDay(t);
+      this.updateTimeDialVisual(wrapped);
+      this.callbacks.onTimeOfDayChange(wrapped);
+    };
+
+    this.timeDial.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      activePointerId = e.pointerId;
+      downX = e.clientX;
+      downY = e.clientY;
+      dragged = false;
+
+      const stationBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.time-dial-station');
+      downStationTime = stationBtn ? Number(stationBtn.dataset.time) : null;
+
+      try {
+        this.timeDial.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore synthetic events
       }
-    }
+      this.timeDial.classList.add('dragging');
 
-    this.root.querySelectorAll<HTMLButtonElement>('.preset-chip').forEach((chip, idx) => {
-      const i = Number(chip.dataset.index ?? idx);
-      const start = Math.max(i, u);
-      const end = Math.min(i + 1, u + 1);
-      const fillWidth = Math.max(0, end - start);
-      const fillLeft = fillWidth > 0 ? start - i : 0;
-
-      chip.classList.toggle('active', fillWidth >= 0.5);
-      chip.setAttribute('aria-pressed', fillWidth >= 0.5 ? 'true' : 'false');
-
-      const fillEl = chip.querySelector<HTMLElement>('.preset-chip-fill');
-      if (fillEl) {
-        if (fillWidth <= 0.004) {
-          fillEl.style.opacity = '0';
-          fillEl.style.width = '0%';
-          fillEl.style.left = '0%';
-        } else {
-          fillEl.style.opacity = '1';
-          fillEl.style.left = `${(fillLeft * 100).toFixed(2)}%`;
-          fillEl.style.width = `${(fillWidth * 100).toFixed(2)}%`;
-        }
-      }
-
-      const labelEl = chip.querySelector<HTMLElement>('.preset-chip-label');
-      if (labelEl) {
-        // Smoothly warm the label text from muted sky-white (240,248,255,0.78) to sunlit gold (#ffe09e)
-        const r = Math.round(240 + (255 - 240) * fillWidth);
-        const g = Math.round(248 + (224 - 248) * fillWidth);
-        const b = Math.round(255 + (158 - 255) * fillWidth);
-        const a = 0.78 + 0.22 * fillWidth;
-        labelEl.style.color = `rgba(${r}, ${g}, ${b}, ${a.toFixed(2)})`;
+      // If pressing on the open ring (not directly on a station icon), respond immediately
+      if (downStationTime === null) {
+        applyTime(timeFromPointer(e.clientX, e.clientY));
       }
     });
+
+    this.timeDial.addEventListener('pointermove', (e) => {
+      if (activePointerId !== e.pointerId) return;
+      e.preventDefault();
+      if (!dragged && Math.hypot(e.clientX - downX, e.clientY - downY) >= 4) {
+        dragged = true;
+      }
+      if (dragged) {
+        applyTime(timeFromPointer(e.clientX, e.clientY));
+      }
+    });
+
+    const finishDrag = (e: PointerEvent) => {
+      if (activePointerId !== e.pointerId) return;
+      const wasDragged = dragged;
+      const clickedStationT = downStationTime;
+      activePointerId = null;
+      downStationTime = null;
+      dragged = false;
+      this.timeDial.classList.remove('dragging');
+      try {
+        this.timeDial.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+
+      if (e.type === 'pointerup' && !wasDragged) {
+        if (clickedStationT !== null && Number.isFinite(clickedStationT)) {
+          applyTime(clickedStationT);
+        } else {
+          applyTime(timeFromPointer(e.clientX, e.clientY));
+        }
+      }
+    };
+
+    this.timeDial.addEventListener('pointerup', finishDrag);
+    this.timeDial.addEventListener('pointercancel', finishDrag);
+
+    // Keyboard accessibility (Left/Right arrows step around the cycle)
+    this.timeDial.addEventListener('keydown', (e) => {
+      const step = 1 / TIME_PRESETS.length;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        applyTime(this.currentTimeOfDay + step);
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        applyTime(this.currentTimeOfDay - step);
+      }
+    });
+  }
+
+  private updateTimeDialVisual(t: number): void {
+    const wrapped = wrapTimeOfDay(t);
+    this.currentTimeOfDay = wrapped;
+
+    const angleDeg = timeToDialAngleDeg(wrapped);
+    const cx = 56;
+    const cy = 56;
+
+    // Rotate 60° highlighted arc centered on current dial angle
+    this.timeDialHighlightArc.setAttribute('transform', `rotate(${(angleDeg - 30).toFixed(2)} ${cx} ${cy})`);
+
+    // Warm sunlit gold during day (Morning/Midday/Sunset), cool moonlit blue during night (Dusk/Night/Dawn)
+    const isNightHalf = wrapped >= 0.44 && wrapped <= 0.92;
+    this.timeDial.classList.toggle('is-night', isNightHalf);
+
+    let nearestPreset = TIME_PRESETS[0];
+    let bestAngularDist = Infinity;
+
+    this.timeDial.querySelectorAll<HTMLButtonElement>('.time-dial-station').forEach((btn, idx) => {
+      const preset = TIME_PRESETS[idx];
+      if (!preset) return;
+      const stationDeg = preset.dialAngleDeg;
+      let delta = Math.abs((((angleDeg - stationDeg) % 360) + 540) % 360 - 180);
+      if (delta < bestAngularDist) {
+        bestAngularDist = delta;
+        nearestPreset = preset;
+      }
+
+      // Smooth angular proximity glow [0..1] within ±52° of station center
+      const proximity = Math.max(0, 1 - delta / 52);
+      const eased = proximity * proximity * (3 - 2 * proximity);
+      btn.classList.toggle('active', delta <= 30);
+      btn.style.setProperty('--station-glow', eased.toFixed(3));
+    });
+
+    this.timeDialCenterLabel.textContent = nearestPreset.label;
+    this.timeDial.setAttribute('aria-valuenow', wrapped.toFixed(3));
+    this.timeDial.setAttribute('aria-valuetext', nearestPreset.label);
   }
 
   public syncHistoryState(canUndo: boolean, canRedo: boolean): void {

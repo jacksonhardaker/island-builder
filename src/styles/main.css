@@ -255,14 +255,14 @@ body,
 .hud-topbar {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
-  align-items: center;
+  align-items: start;
   gap: 8px;
   width: 100%;
   pointer-events: none;
 }
 
 .left-cluster,
-.lighting-bar,
+.time-dial,
 .action-cluster,
 .dock-shell,
 .dock-meta-row,
@@ -282,7 +282,7 @@ body,
   gap: 6px;
 }
 
-.lighting-bar {
+.time-dial {
   justify-self: center;
 }
 
@@ -387,104 +387,117 @@ body,
   color: var(--accent-warm);
 }
 
-.lighting-bar {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 5px;
-  padding: 6px 10px 7px;
-  border-radius: 18px;
+.time-dial {
+  position: relative;
+  width: 108px;
+  height: 108px;
+  border-radius: 50%;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 6px 20px rgba(8, 22, 34, 0.2);
-}
-
-.time-presets {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(58px, 1fr));
-  gap: 4px;
-}
-
-.preset-chip {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 8px;
-  border-radius: 999px;
-  cursor: pointer;
-  text-align: center;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.preset-chip:hover {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.18);
-}
-
-.preset-chip-fill {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 0;
-  background: rgba(255, 224, 158, 0.3);
-  pointer-events: none;
-  opacity: 0;
-}
-
-.preset-chip-label {
-  position: relative;
-  z-index: 1;
-  pointer-events: none;
-}
-
-.time-slider-row {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  /* Aligns the 14px slider thumb center 1:1 with the centers of Morning (0%), Midday (33%), Sunset (67%), Dusk (100%) */
-  padding: 0 calc(12.5% - 8.5px);
-}
-
-.time-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 5px;
-  margin: 6px 0;
-  border-radius: 999px;
-  background: rgba(8, 18, 28, 0.52);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
-  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(8, 22, 34, 0.28);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
   outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.time-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--accent-warm);
-  border: 1.5px solid #fff7e0;
-  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
-  cursor: pointer;
+.time-dial:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 224, 158, 0.7), 0 8px 24px rgba(8, 22, 34, 0.28);
 }
 
-.time-slider::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+.time-dial.dragging {
+  cursor: grabbing;
+  border-color: rgba(255, 224, 158, 0.45);
+}
+
+.time-dial.is-night.dragging {
+  border-color: rgba(154, 198, 255, 0.48);
+}
+
+.time-dial-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.time-dial-track {
+  fill: none;
+  stroke: rgba(240, 248, 255, 0.22);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 6;
+}
+
+.time-dial-highlight-arc {
+  fill: none;
+  stroke: rgba(255, 224, 158, 0.36);
+  stroke-width: 26;
+  stroke-linecap: round;
+  /* 60 deg arc on r=37 (circumference ~232.48 -> 38.75) */
+  stroke-dasharray: 38.75 235;
+  transition: stroke 0.25s ease;
+}
+
+.time-dial.is-night .time-dial-highlight-arc {
+  stroke: rgba(154, 198, 255, 0.38);
+}
+
+.time-dial-center-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: rgba(240, 248, 255, 0.72);
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(6, 16, 26, 0.55);
+  white-space: nowrap;
+}
+
+.time-dial-station {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin: 0;
+  border: none;
   border-radius: 50%;
-  background: var(--accent-warm);
-  border: 1.5px solid #fff7e0;
-  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  background: transparent;
+  color: rgba(240, 248, 255, calc(0.62 + var(--station-glow, 0) * 0.38));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: translate(-50%, -50%) scale(calc(0.92 + var(--station-glow, 0) * 0.16));
   cursor: pointer;
+  transition: color 0.14s ease, filter 0.14s ease;
+}
+
+.time-dial-station:hover {
+  color: #fff6dc;
+}
+
+.time-dial-station.active {
+  color: var(--accent-warm);
+  filter: drop-shadow(0 0 5px rgba(255, 224, 158, 0.55));
+}
+
+.time-dial.is-night .time-dial-station.active {
+  color: #cfe4ff;
+  filter: drop-shadow(0 0 5px rgba(154, 198, 255, 0.6));
+}
+
+.time-dial-station .wi-icon {
+  width: 22px;
+  height: 22px;
+  display: block;
+  pointer-events: none;
 }
 
 .action-cluster {
@@ -1368,12 +1381,25 @@ body,
     grid-template-columns: 1fr auto;
   }
 
-  .lighting-bar {
+  .time-dial {
     grid-column: 1 / -1;
     justify-self: center;
-    width: auto;
-    max-width: 100%;
-    justify-content: center;
+    width: 96px;
+    height: 96px;
+  }
+
+  .time-dial-station {
+    width: 24px;
+    height: 24px;
+  }
+
+  .time-dial-station .wi-icon {
+    width: 19px;
+    height: 19px;
+  }
+
+  .time-dial-center-label {
+    font-size: 8.5px;
   }
 
   .viewport-rail {

@@ -23,7 +23,12 @@ import {
 } from './ArchipelagoBuilder';
 import { AquaticLifeSystem } from './life/AquaticLifeSystem';
 import { VillagerSystem } from './life/VillagerSystem';
-import { evaluateLightingAtTime, LightingState } from './lighting/TimeOfDayPresets';
+import {
+  DEFAULT_MIDDAY_TIME,
+  evaluateLightingAtTime,
+  LightingState,
+  wrapTimeOfDay,
+} from './lighting/TimeOfDayPresets';
 import { TiltShiftComposer } from './postfx/TiltShiftComposer';
 import { getPrefabMetadata } from './prefabs/PrefabCatalog';
 import { VoxelPrefabCatalog } from './prefabs/VoxelPrefabBuilder';
@@ -179,7 +184,7 @@ export class SceneManager {
   } | null = null;
   private lastFrameTime = 0;
 
-  private timeOfDay = 0.33;
+  private timeOfDay = DEFAULT_MIDDAY_TIME;
   private currentLighting: LightingState;
   private lastSyncedWorldVersion = -1;
 
@@ -675,7 +680,7 @@ export class SceneManager {
   }
 
   public setTimeOfDay(tNormalized: number): void {
-    this.timeOfDay = Math.max(0, Math.min(1, tNormalized));
+    this.timeOfDay = wrapTimeOfDay(tNormalized);
     this.currentLighting = evaluateLightingAtTime(this.timeOfDay);
     this.applyLightingState(this.currentLighting);
     this.refreshLightsForQualityAndView(false);

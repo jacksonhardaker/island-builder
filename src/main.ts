@@ -14,6 +14,7 @@ import {
 import { GestureController } from './input/GestureController';
 import { initPwaUpdateManager } from './pwa/PwaUpdateManager';
 import { getPrefabMetadata } from './render/prefabs/PrefabCatalog';
+import { DEFAULT_MIDDAY_TIME, wrapTimeOfDay } from './render/lighting/TimeOfDayPresets';
 import { GraphicsQuality, SceneManager } from './render/SceneManager';
 import { IslandSaveStore, SavedIslandRecord } from './storage/IslandSaveStore';
 import { AppViewMode, HudController } from './ui/HudController';
@@ -45,18 +46,18 @@ function loadSavedTimeOfDay(fallback?: number): number {
     if (raw !== null) {
       const parsed = Number(raw);
       if (Number.isFinite(parsed)) {
-        return Math.max(0, Math.min(1, parsed));
+        return wrapTimeOfDay(parsed);
       }
     }
   } catch {
     // ignore
   }
-  return fallback !== undefined && Number.isFinite(fallback) ? Math.max(0, Math.min(1, fallback)) : 0.33;
+  return fallback !== undefined && Number.isFinite(fallback) ? wrapTimeOfDay(fallback) : DEFAULT_MIDDAY_TIME;
 }
 
 function saveTimeOfDay(t: number): void {
   try {
-    localStorage.setItem(TIME_OF_DAY_STORAGE_KEY, String(Math.max(0, Math.min(1, t))));
+    localStorage.setItem(TIME_OF_DAY_STORAGE_KEY, String(wrapTimeOfDay(t)));
   } catch {
     // ignore
   }
