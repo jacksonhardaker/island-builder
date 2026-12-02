@@ -4,6 +4,7 @@ import {
   ArchipelagoLayoutResult,
   computeArchipelagoLayout,
 } from '../core/world/ArchipelagoLayout';
+import { DEFAULT_BIOME_ID, IslandBiomeId } from '../core/world/BiomeDefinitions';
 import { ChunkedWorld } from '../core/world/ChunkedWorld';
 import {
   SEA_LEVEL_STEPS,
@@ -14,6 +15,7 @@ import { getPrefabMetadata } from './prefabs/PrefabCatalog';
 import { SavedIslandRecord } from '../storage/IslandSaveStore';
 
 export interface ArchipelagoIslandMarker extends ArchipelagoIslandPlacement {
+  biomeId: IslandBiomeId;
   highestUnlockedTier: number;
   labelAnchorWorldY: number;
   dryCellCount: number;
@@ -24,6 +26,7 @@ export interface BuiltArchipelagoScene {
   layout: ArchipelagoLayoutResult;
   markers: ArchipelagoIslandMarker[];
   propMiniatureScale: number;
+  resolveBiomeAt: (wx: number, wz: number) => IslandBiomeId;
 }
 
 function entityPriority(prefabId: string): number {
@@ -114,10 +117,13 @@ export function buildArchipelagoScene(
   const elevCompress = k * 0.72;
 
   const markers: ArchipelagoIslandMarker[] = [];
+  const cellBiomes = new Map<number, IslandBiomeId>();
+  const biomeCellKey = (x: number, z: number): number => ((x + 512) << 11) | (z + 512);
 
   for (let idx = 0; idx < measured.length; idx++) {
     const { rec, src, centerX, centerZ, radiusCells } = measured[idx];
     const pl = layout.placements[idx];
+    const biomeId: IslandBiomeId = rec.biomeId ?? DEFAULT_BIOME_ID;
 
     const coarseHalf = Math.ceil((radiusCells + k) / k);
     let maxMiniSteps = SEA_LEVEL_STEPS + 4;
@@ -170,6 +176,7 @@ export function buildArchipelagoScene(
             waterLevel: miniW,
             material: SurfaceMaterial.PondBed,
           });
+          cellBiomes.set(biomeCellKey(tx, tz), biomeId);
           dryCellCount++;
         } else if (drySamples >= threshold && maxDryH >= SEA_LEVEL_STEPS) {
           const miniH =
@@ -193,6 +200,7 @@ export function buildArchipelagoScene(
             waterLevel: 0,
             material: bestMat,
           });
+          cellBiomes.set(biomeCellKey(tx, tz), biomeId);
           dryCellCount++;
         } else if (maxDryH >= SEA_LEVEL_STEPS || maxShoalH > 2) {
           const refShoal = maxDryH >= SEA_LEVEL_STEPS ? SEA_LEVEL_STEPS - 1 : maxShoalH;
@@ -206,6 +214,7 @@ export function buildArchipelagoScene(
               waterLevel: SEA_LEVEL_STEPS,
               material: SurfaceMaterial.Sand,
             });
+            cellBiomes.set(biomeCellKey(tx, tz), biomeId);
           }
         }
       }
@@ -260,17 +269,36 @@ export function buildArchipelagoScene(
 
     markers.push({
       ...pl,
+      biomeId,
       highestUnlockedTier: rec.highestUnlockedTier,
       labelAnchorWorldY: stepsToWorldY(maxMiniSteps) + 0.85,
       dryCellCount,
     });
   }
 
+  const resolveBiomeAt = (wx: number, wz: number): IslandBiomeId => {
+    const direct = cellBiomes.get(biomeCellKey(wx, wz));
+    if (direct) return direct;
+    let bestBiome: IslandBiomeId = DEFAULT_BIOME_ID;
+    let bestDistSq = Infinity;
+    for (const m of markers) {
+      const dx = wx - m.cellOffsetX;
+      const dz = wz - m.cellOffsetZ;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestBiome = m.biomeId;
+      }
+    }
+    return bestBiome;
+  };
+
   return {
     world,
     layout,
     markers,
     propMiniatureScale,
+    resolveBiomeAt,
   };
 }
 

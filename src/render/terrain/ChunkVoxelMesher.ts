@@ -119,6 +119,22 @@ const topMergeVisited = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
 const cellTopTile = new Int16Array(CHUNK_SIZE * CHUNK_SIZE);
 const cellBevelMask = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
 const cellUniformAO = new Float32Array(CHUNK_SIZE * CHUNK_SIZE); // > 0 when all 4 corners share identical AO!
+const cellBiomeIds: (IslandBiomeId | undefined)[] = new Array(CHUNK_SIZE * CHUNK_SIZE);
+
+export type BiomeSource =
+  | IslandBiomeId
+  | ((wx: number, wz: number) => IslandBiomeId | undefined);
+
+const DEFAULT_TINT: [number, number, number] = [1, 1, 1];
+
+function tintForBiome(
+  biomeId: IslandBiomeId | undefined,
+  mat: SurfaceMaterial
+): [number, number, number] {
+  if (!biomeId) return DEFAULT_TINT;
+  const surfaceTints = getBiomeSpec(biomeId).surfaceTints;
+  return (surfaceTints && surfaceTints[mat]) || DEFAULT_TINT;
+}
 
 function fillPaddedNeighborhood(world: ChunkedWorld, chunk: IslandChunk): boolean {
   let hasAnyVisible = false;
@@ -155,7 +171,7 @@ function fillPaddedNeighborhood(world: ChunkedWorld, chunk: IslandChunk): boolea
 export function buildChunkTerrainGeometry(
   world: ChunkedWorld,
   chunk: IslandChunk,
-  biomeId?: IslandBiomeId
+  biomeSource?: BiomeSource
 ): THREE.BufferGeometry {
   const b: MeshBuilders = {
     positions: [],
@@ -172,9 +188,8 @@ export function buildChunkTerrainGeometry(
     return emptyGeo;
   }
 
-  const surfaceTints = biomeId ? getBiomeSpec(biomeId).surfaceTints : undefined;
-  const tintFor = (mat: SurfaceMaterial): [number, number, number] =>
-    (surfaceTints && surfaceTints[mat]) || [1, 1, 1];
+  const isResolver = typeof biomeSource === 'function';
+  const staticBiome = isResolver ? undefined : biomeSource;
 
   topMergeVisited.fill(0);
   cellUniformAO.fill(0);
@@ -189,10 +204,13 @@ export function buildChunkTerrainGeometry(
       const h = chunk.heights[idx];
       if (h <= MIN_HEIGHT_STEPS) {
         topMergeVisited[idx] = 1;
+        cellBiomeIds[idx] = undefined;
         continue;
       }
 
       const mat = chunk.materials[idx] as SurfaceMaterial;
+      const cellBiome = isResolver ? biomeSource(baseWx + lx, baseWz + lz) : staticBiome;
+      cellBiomeIds[idx] = cellBiome;
       const pIdx = (lz + 1) * PADDED + (lx + 1);
 
       const hN = padHeights[pIdx - PADDED];
@@ -209,7 +227,7 @@ export function buildChunkTerrainGeometry(
       const wW = padWaters[pIdx - 1];
       const wE = padWaters[pIdx + 1];
 
-      const topTile = selectTopTile(h, mat, wN, hN, wS, hS, wW, hW, wE, hE, biomeId);
+      const topTile = selectTopTile(h, mat, wN, hN, wS, hS, wW, hW, wE, hE, cellBiome);
       cellTopTile[idx] = topTile;
 
       const aoNW = computeCornerAO(h, hW, hN, hNW);
@@ -263,7 +281,7 @@ export function buildChunkTerrainGeometry(
 
         b.uvs.push(topUV.u0, topUV.v0, topUV.u0, topUV.v1, topUV.u1, topUV.v1, topUV.u1, topUV.v0);
 
-        const [tr, tg, tb] = tintFor(mat);
+        const [tr, tg, tb] = tintForBiome(cellBiome, mat);
         b.colors.push(
           aoNW * elevTint * tr, aoNW * elevTint * tg, aoNW * elevTint * tb,
           aoSW * elevTint * tr, aoSW * elevTint * tg, aoSW * elevTint * tb,
@@ -293,6 +311,8 @@ export function buildChunkTerrainGeometry(
           if (topMergeVisited[idx] || aoVal <= 0) continue;
 
           const h = chunk.heights[idx];
+          const mat = chunk.materials[idx] as SurfaceMaterial;
+          const cellBiome = cellBiomeIds[idx];
           const tile = cellTopTile[idx] as AtlasTile;
           const mask = cellBevelMask[idx];
 
@@ -302,6 +322,8 @@ export function buildChunkTerrainGeometry(
             if (
               !topMergeVisited[nIdx] &&
               chunk.heights[nIdx] === h &&
+              chunk.materials[nIdx] === mat &&
+              cellBiomeIds[nIdx] === cellBiome &&
               cellTopTile[nIdx] === tile &&
               cellBevelMask[nIdx] === mask &&
               Math.abs(cellUniformAO[nIdx] - aoVal) < 0.001
@@ -319,6 +341,8 @@ export function buildChunkTerrainGeometry(
               if (
                 topMergeVisited[nIdx] ||
                 chunk.heights[nIdx] !== h ||
+                chunk.materials[nIdx] !== mat ||
+                cellBiomeIds[nIdx] !== cellBiome ||
                 cellTopTile[nIdx] !== tile ||
                 cellBevelMask[nIdx] !== mask ||
                 Math.abs(cellUniformAO[nIdx] - aoVal) >= 0.001
@@ -365,7 +389,7 @@ export function buildChunkTerrainGeometry(
           pushNormalizedNormal(b.normals, bE, 1, bS);
           pushNormalizedNormal(b.normals, bE, 1, bN);
           b.uvs.push(topUV.u0, topUV.v0, topUV.u0, topUV.v1, topUV.u1, topUV.v1, topUV.u1, topUV.v0);
-          const [tr, tg, tb] = tintFor(chunk.materials[idx] as SurfaceMaterial);
+          const [tr, tg, tb] = tintForBiome(cellBiome, mat);
           b.colors.push(
             elevTint * tr, elevTint * tg, elevTint * tb,
             elevTint * tr, elevTint * tg, elevTint * tb,
@@ -398,6 +422,7 @@ export function buildChunkTerrainGeometry(
           continue;
         }
         const mat = chunk.materials[idx] as SurfaceMaterial;
+        const cellBiome = cellBiomeIds[idx];
         let span = 1;
         while (dx + span < 4) {
           const nLx = lx + span;
@@ -405,7 +430,8 @@ export function buildChunkTerrainGeometry(
           if (
             chunk.heights[nIdx] === h &&
             padHeights[(lz + 2) * PADDED + (nLx + 1)] === hS &&
-            chunk.materials[nIdx] === mat
+            chunk.materials[nIdx] === mat &&
+            cellBiomeIds[nIdx] === cellBiome
           ) {
             span++;
           } else {
@@ -414,7 +440,7 @@ export function buildChunkTerrainGeometry(
         }
         const x0 = (baseWx + lx) * BLOCK_WORLD_SIZE;
         const x1 = (baseWx + lx + span) * BLOCK_WORLD_SIZE;
-        emitSideColumnSpan(b, x0, z1, x1, z1, 0, 0, 1, h, hS, mat, dx * 0.25, (dx + span) * 0.25, biomeId, tintFor);
+        emitSideColumnSpan(b, x0, z1, x1, z1, 0, 0, 1, h, hS, mat, dx * 0.25, (dx + span) * 0.25, cellBiome);
         dx += span;
       }
     }
@@ -432,6 +458,7 @@ export function buildChunkTerrainGeometry(
           continue;
         }
         const mat = chunk.materials[idx] as SurfaceMaterial;
+        const cellBiome = cellBiomeIds[idx];
         let span = 1;
         while (dx + span < 4) {
           const nLx = lx + span;
@@ -439,7 +466,8 @@ export function buildChunkTerrainGeometry(
           if (
             chunk.heights[nIdx] === h &&
             padHeights[lz * PADDED + (nLx + 1)] === hN &&
-            chunk.materials[nIdx] === mat
+            chunk.materials[nIdx] === mat &&
+            cellBiomeIds[nIdx] === cellBiome
           ) {
             span++;
           } else {
@@ -450,7 +478,7 @@ export function buildChunkTerrainGeometry(
         const x1 = (baseWx + lx + span) * BLOCK_WORLD_SIZE;
         const uStart = (4 - (dx + span)) * 0.25;
         const uEnd = (4 - dx) * 0.25;
-        emitSideColumnSpan(b, x1, z0, x0, z0, 0, 0, -1, h, hN, mat, uStart, uEnd, biomeId, tintFor);
+        emitSideColumnSpan(b, x1, z0, x0, z0, 0, 0, -1, h, hN, mat, uStart, uEnd, cellBiome);
         dx += span;
       }
     }
@@ -474,6 +502,7 @@ export function buildChunkTerrainGeometry(
           continue;
         }
         const mat = chunk.materials[idx] as SurfaceMaterial;
+        const cellBiome = cellBiomeIds[idx];
         let span = 1;
         while (dz + span < 4) {
           const nLz = lz + span;
@@ -481,7 +510,8 @@ export function buildChunkTerrainGeometry(
           if (
             chunk.heights[nIdx] === h &&
             padHeights[(nLz + 1) * PADDED + (lx + 2)] === hE &&
-            chunk.materials[nIdx] === mat
+            chunk.materials[nIdx] === mat &&
+            cellBiomeIds[nIdx] === cellBiome
           ) {
             span++;
           } else {
@@ -492,7 +522,7 @@ export function buildChunkTerrainGeometry(
         const z1 = (baseWz + lz + span) * BLOCK_WORLD_SIZE;
         const uStart = (4 - (dz + span)) * 0.25;
         const uEnd = (4 - dz) * 0.25;
-        emitSideColumnSpan(b, x1, z1, x1, z0, 1, 0, 0, h, hE, mat, uStart, uEnd, biomeId, tintFor);
+        emitSideColumnSpan(b, x1, z1, x1, z0, 1, 0, 0, h, hE, mat, uStart, uEnd, cellBiome);
         dz += span;
       }
     }
@@ -510,6 +540,7 @@ export function buildChunkTerrainGeometry(
           continue;
         }
         const mat = chunk.materials[idx] as SurfaceMaterial;
+        const cellBiome = cellBiomeIds[idx];
         let span = 1;
         while (dz + span < 4) {
           const nLz = lz + span;
@@ -517,7 +548,8 @@ export function buildChunkTerrainGeometry(
           if (
             chunk.heights[nIdx] === h &&
             padHeights[(nLz + 1) * PADDED + lx] === hW &&
-            chunk.materials[nIdx] === mat
+            chunk.materials[nIdx] === mat &&
+            cellBiomeIds[nIdx] === cellBiome
           ) {
             span++;
           } else {
@@ -526,7 +558,7 @@ export function buildChunkTerrainGeometry(
         }
         const z0 = (baseWz + lz) * BLOCK_WORLD_SIZE;
         const z1 = (baseWz + lz + span) * BLOCK_WORLD_SIZE;
-        emitSideColumnSpan(b, x0, z0, x0, z1, -1, 0, 0, h, hW, mat, dz * 0.25, (dz + span) * 0.25, biomeId, tintFor);
+        emitSideColumnSpan(b, x0, z0, x0, z1, -1, 0, 0, h, hW, mat, dz * 0.25, (dz + span) * 0.25, cellBiome);
         dz += span;
       }
     }
@@ -561,8 +593,7 @@ function emitSideColumnSpan(
   mat: SurfaceMaterial,
   uLeft: number,
   uRight: number,
-  biomeId: IslandBiomeId | undefined,
-  tintFor: (m: SurfaceMaterial) => [number, number, number]
+  biomeId: IslandBiomeId | undefined
 ): void {
   const totalExposed = topStep - bottomStep;
   let curTop = topStep;
@@ -584,7 +615,7 @@ function emitSideColumnSpan(
         : tile === AtlasTile.SoilSide
           ? SurfaceMaterial.Soil
           : mat;
-    const [tr, tg, tb] = tintFor(sideMat);
+    const [tr, tg, tb] = tintForBiome(biomeId, sideMat);
 
     const y1 = stepsToWorldY(curTop);
     const y0 = stepsToWorldY(curBottom);

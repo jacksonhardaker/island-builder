@@ -11,6 +11,7 @@ import {
   getBiomeSpec,
 } from '../src/core/world/BiomeDefinitions';
 import { createIslandForBiome } from '../src/core/world/WorldGenerator';
+import { buildArchipelagoScene } from '../src/render/ArchipelagoBuilder';
 import { VillagerSystem } from '../src/render/life/VillagerSystem';
 import { VoxelPrefabCatalog } from '../src/render/prefabs/VoxelPrefabBuilder';
 import { SeasonalDecorationSystem } from '../src/render/seasons/SeasonalDecorationSystem';
@@ -213,5 +214,68 @@ describe('Island Biomes, Dynamic Weather & Epic Seasonal Spectacles', () => {
 
     alpineGeo.dispose();
     tropicalGeo.dispose();
+  });
+
+  it('preserves per-island biomes in the archipelago view and meshes each miniature island with its own biome', () => {
+    const tropRec = IslandSaveStore.createNewIslandRecord(
+      [],
+      { highestUnlockedTier: 2, sandboxMode: false },
+      42,
+      'Sunlit Atoll',
+      'tropical_atoll'
+    );
+    const alpineRec = IslandSaveStore.createNewIslandRecord(
+      [tropRec],
+      { highestUnlockedTier: 2, sandboxMode: false },
+      43,
+      'Frostpeak Isle',
+      'alpine_snowcap'
+    );
+    const autumnRec = IslandSaveStore.createNewIslandRecord(
+      [tropRec, alpineRec],
+      { highestUnlockedTier: 2, sandboxMode: false },
+      44,
+      'Maple Cove',
+      'autumn_maple'
+    );
+
+    const built = buildArchipelagoScene([tropRec, alpineRec, autumnRec], 1.5);
+    expect(built.markers.map((m) => m.biomeId)).toEqual([
+      'tropical_atoll',
+      'alpine_snowcap',
+      'autumn_maple',
+    ]);
+
+    const alpineMarker = built.markers[1];
+    const tropMarker = built.markers[0];
+    expect(built.resolveBiomeAt(tropMarker.cellOffsetX, tropMarker.cellOffsetZ)).toBe('tropical_atoll');
+    expect(built.resolveBiomeAt(alpineMarker.cellOffsetX, alpineMarker.cellOffsetZ)).toBe('alpine_snowcap');
+
+    // Meshing the Alpine island's chunk with built.resolveBiomeAt must differ from undefined (un-biomed)
+    const alpineCx = Math.floor(alpineMarker.cellOffsetX / 16);
+    const alpineCz = Math.floor(alpineMarker.cellOffsetZ / 16);
+    const alpineChunk = built.world.getChunk(alpineCx, alpineCz);
+    expect(alpineChunk).toBeDefined();
+
+    const biomedGeo = buildChunkTerrainGeometry(built.world, alpineChunk!, built.resolveBiomeAt);
+    const fallbackGeo = buildChunkTerrainGeometry(built.world, alpineChunk!, undefined);
+    const biomedUv = biomedGeo.getAttribute('uv');
+    const fallbackUv = fallbackGeo.getAttribute('uv');
+    expect(biomedUv.count).toBeGreaterThan(0);
+
+    let uvDiffs = 0;
+    const n = Math.min(biomedUv.count, fallbackUv.count);
+    for (let i = 0; i < n; i++) {
+      if (
+        Math.abs(biomedUv.getX(i) - fallbackUv.getX(i)) > 0.01 ||
+        Math.abs(biomedUv.getY(i) - fallbackUv.getY(i)) > 0.01
+      ) {
+        uvDiffs++;
+      }
+    }
+    expect(uvDiffs).toBeGreaterThan(10);
+
+    biomedGeo.dispose();
+    fallbackGeo.dispose();
   });
 });

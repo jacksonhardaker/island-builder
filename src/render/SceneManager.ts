@@ -1476,7 +1476,10 @@ export class SceneManager {
     this.cameraAzimuth = built.layout.cameraAzimuthRad;
     this.updateCameraTransform();
 
+    this.clearChunkMeshes();
+    built.world.markAllChunksDirty();
     this.syncWorld(built.world);
+    this.applyLightingState(this.currentLighting);
     return built.markers;
   }
 
@@ -1664,7 +1667,7 @@ export class SceneManager {
       const newGeo = buildChunkTerrainGeometry(
         world,
         chunk,
-        this.isArchipelagoMode() ? undefined : this.activeBiomeId
+        this.archipelagoScene ? this.archipelagoScene.resolveBiomeAt : this.activeBiomeId
       );
 
       if (existing) {
