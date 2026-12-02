@@ -458,6 +458,14 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  sceneManager.onSeasonalFlyby = (season) => {
+    if (season === 'christmas') {
+      audio.playSleighBells();
+    } else if (season === 'halloween') {
+      audio.playSpookyChime();
+    }
+  };
+
   hud.setGraphicsQualityVisual(initialQuality);
   hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay());
   evaluateAndScheduleSave(false);

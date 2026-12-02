@@ -403,6 +403,7 @@ export class VoxelPrefabCatalog {
 
     this.registerModularTimberBlocks();
     this.registerAquaticAndVillagerLife();
+    this.registerSeasonalAndCostumeMeshes();
   }
 
   private registerModularTimberBlocks(): void {
@@ -793,6 +794,287 @@ export class VoxelPrefabCatalog {
       buildCompositeBoxGeometry([
         // Pivots at wrist (0, 0, 0)
         { x: 0, y: -0.019, z: 0.002, w: 0.016, h: 0.021, d: 0.019, tileTop: AtlasTile.VillagerSkin, shade: 1.0 },
+      ])
+    );
+  }
+
+  private registerSeasonalAndCostumeMeshes(): void {
+    const W = AtlasTile.SailCanvas;
+
+    // --- VILLAGER SEASONAL HATS (parented to headMat; head top is at y ~ 0.072..0.084) ---
+    this.geometries.set(
+      'villager_hat_santa',
+      buildCompositeBoxGeometry([
+        // Fluffy snow-white fur brim
+        { x: 0, y: 0.068, z: -0.002, w: 0.074, h: 0.018, d: 0.074, tileTop: W, tint: [1.02, 1.02, 1.04] },
+        // Crimson tapered Santa cap tilting jauntily to the side & back
+        { x: 0.004, y: 0.085, z: -0.004, w: 0.056, h: 0.024, d: 0.056, tileTop: W, tint: [0.92, 0.16, 0.2] },
+        { x: 0.014, y: 0.106, z: -0.01, w: 0.038, h: 0.022, d: 0.038, tileTop: W, tint: [0.95, 0.18, 0.22] },
+        { x: 0.026, y: 0.118, z: -0.018, w: 0.024, h: 0.018, d: 0.024, tileTop: W, tint: [0.88, 0.14, 0.18] },
+        // Fluffy white pom-pom
+        { x: 0.038, y: 0.112, z: -0.024, w: 0.024, h: 0.024, d: 0.024, tileTop: W, tint: [1.05, 1.05, 1.06] },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_hat_witch',
+      buildCompositeBoxGeometry([
+        // Wide dark midnight brim
+        { x: 0, y: 0.07, z: -0.002, w: 0.112, h: 0.01, d: 0.112, tileTop: W, tint: [0.16, 0.13, 0.24] },
+        // Orange/gold harvest hatband
+        { x: 0, y: 0.079, z: -0.002, w: 0.062, h: 0.014, d: 0.062, tileTop: W, tint: [0.98, 0.52, 0.12] },
+        // Crooked pointed witch cone
+        { x: -0.004, y: 0.092, z: -0.005, w: 0.048, h: 0.028, d: 0.048, tileTop: W, tint: [0.18, 0.14, 0.28] },
+        { x: -0.012, y: 0.118, z: -0.012, w: 0.032, h: 0.028, d: 0.032, tileTop: W, tint: [0.2, 0.15, 0.32] },
+        { x: -0.022, y: 0.142, z: -0.02, w: 0.018, h: 0.022, d: 0.018, tileTop: W, tint: [0.15, 0.11, 0.24] },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_hat_pumpkin',
+      buildCompositeBoxGeometry([
+        // Cute ribbed pumpkin cap + green stem for trick-or-treating children & toddlers
+        { x: 0, y: 0.068, z: -0.002, w: 0.072, h: 0.032, d: 0.072, tileTop: W, tint: [0.98, 0.46, 0.1] },
+        { x: 0, y: 0.098, z: -0.002, w: 0.052, h: 0.014, d: 0.052, tileTop: W, tint: [1.0, 0.54, 0.14] },
+        { x: 0.004, y: 0.111, z: -0.002, w: 0.014, h: 0.018, d: 0.014, tileTop: AtlasTile.FoliagePine, shade: 1.0 },
+      ])
+    );
+
+    // --- CHRISTMAS ISLAND PROPS ---
+    this.geometries.set(
+      'xmas_star_topper',
+      buildCompositeBoxGeometry([
+        // Multi-ray 3D Bethlehem star
+        { x: 0, y: 0, z: 0, w: 0.11, h: 0.11, d: 0.07, tileTop: W, tint: [1.08, 0.94, 0.42] },
+        { x: 0, y: -0.07, z: 0, w: 0.045, h: 0.25, d: 0.045, tileTop: W, tint: [1.08, 0.88, 0.32] },
+        { x: 0, y: 0.035, z: 0, w: 0.25, h: 0.045, d: 0.045, tileTop: W, tint: [1.08, 0.88, 0.32] },
+        { x: 0, y: 0.035, z: 0, w: 0.045, h: 0.045, d: 0.21, tileTop: W, tint: [1.05, 0.84, 0.28] },
+      ])
+    );
+
+    this.geometries.set(
+      'xmas_wreath',
+      buildCompositeBoxGeometry([
+        // Lush 8-segment evergreen ring (faces +Z) + crimson ribbon bow & holly berries
+        { x: 0, y: 0.09, z: 0, w: 0.15, h: 0.055, d: 0.055, tileTop: AtlasTile.FoliagePine, shade: 1.02 },
+        { x: 0, y: -0.09, z: 0, w: 0.15, h: 0.055, d: 0.055, tileTop: AtlasTile.FoliagePine, shade: 0.94 },
+        { x: -0.09, y: -0.04, z: 0, w: 0.055, h: 0.14, d: 0.055, tileTop: AtlasTile.FoliagePine, shade: 0.98 },
+        { x: 0.09, y: -0.04, z: 0, w: 0.055, h: 0.14, d: 0.055, tileTop: AtlasTile.FoliagePine, shade: 0.98 },
+        // Bright red bow & hanging ribbons at top/bottom
+        { x: -0.045, y: 0.105, z: 0.032, w: 0.055, h: 0.042, d: 0.03, tileTop: W, tint: [0.95, 0.16, 0.2] },
+        { x: 0.045, y: 0.105, z: 0.032, w: 0.055, h: 0.042, d: 0.03, tileTop: W, tint: [0.95, 0.16, 0.2] },
+        { x: 0, y: 0.11, z: 0.038, w: 0.032, h: 0.032, d: 0.032, tileTop: W, tint: [1.0, 0.82, 0.28] },
+        { x: -0.025, y: 0.04, z: 0.03, w: 0.024, h: 0.065, d: 0.02, tileTop: W, tint: [0.88, 0.14, 0.18] },
+        { x: 0.025, y: 0.04, z: 0.03, w: 0.024, h: 0.065, d: 0.02, tileTop: W, tint: [0.88, 0.14, 0.18] },
+        // Holly berries
+        { x: -0.09, y: 0.02, z: 0.03, w: 0.026, h: 0.026, d: 0.026, tileTop: W, tint: [0.98, 0.2, 0.24] },
+        { x: 0.09, y: 0.02, z: 0.03, w: 0.026, h: 0.026, d: 0.026, tileTop: W, tint: [0.98, 0.2, 0.24] },
+        { x: 0, y: -0.08, z: 0.03, w: 0.026, h: 0.026, d: 0.026, tileTop: W, tint: [1.0, 0.84, 0.28] },
+      ])
+    );
+
+    this.geometries.set(
+      'xmas_gift_cluster',
+      buildCompositeBoxGeometry([
+        // Gift 1: Large crimson box with golden crossed ribbon & bow
+        { x: -0.08, y: 0, z: 0.02, w: 0.19, h: 0.17, d: 0.19, tileTop: W, tint: [0.92, 0.17, 0.22] },
+        { x: -0.08, y: 0.002, z: 0.02, w: 0.198, h: 0.172, d: 0.042, tileTop: W, tint: [1.0, 0.84, 0.28] },
+        { x: -0.08, y: 0.002, z: 0.02, w: 0.042, h: 0.172, d: 0.198, tileTop: W, tint: [1.0, 0.84, 0.28] },
+        { x: -0.08, y: 0.17, z: 0.02, w: 0.09, h: 0.038, d: 0.09, tileTop: W, tint: [1.02, 0.88, 0.34] },
+        // Gift 2: Medium emerald box with crisp snow-white ribbon
+        { x: 0.11, y: 0, z: -0.04, w: 0.15, h: 0.13, d: 0.15, tileTop: W, tint: [0.18, 0.68, 0.36] },
+        { x: 0.11, y: 0.002, z: -0.04, w: 0.158, h: 0.132, d: 0.034, tileTop: W, tint: [1.02, 1.02, 1.04] },
+        { x: 0.11, y: 0.002, z: -0.04, w: 0.034, h: 0.132, d: 0.158, tileTop: W, tint: [1.02, 1.02, 1.04] },
+        { x: 0.11, y: 0.13, z: -0.04, w: 0.07, h: 0.03, d: 0.07, tileTop: W, tint: [0.95, 0.2, 0.25] },
+        // Gift 3: Petite royal-blue box tucked in front
+        { x: 0.06, y: 0, z: 0.11, w: 0.12, h: 0.1, d: 0.12, tileTop: W, tint: [0.24, 0.56, 0.92] },
+        { x: 0.06, y: 0.1, z: 0.11, w: 0.06, h: 0.028, d: 0.06, tileTop: W, tint: [1.0, 0.86, 0.32] },
+      ])
+    );
+
+    this.geometries.set(
+      'xmas_snowman',
+      buildCompositeBoxGeometry([
+        // 3 stacked snowballs
+        { x: 0, y: 0, z: 0, w: 0.3, h: 0.23, d: 0.3, tileTop: W, tint: [1.02, 1.04, 1.08] },
+        { x: 0, y: 0.21, z: 0, w: 0.23, h: 0.18, d: 0.23, tileTop: W, tint: [1.03, 1.05, 1.09] },
+        { x: 0, y: 0.38, z: 0, w: 0.17, h: 0.15, d: 0.17, tileTop: W, tint: [1.04, 1.06, 1.1] },
+        // Cozy crimson scarf + hanging tail
+        { x: 0, y: 0.365, z: 0, w: 0.195, h: 0.036, d: 0.195, tileTop: W, tint: [0.92, 0.16, 0.2] },
+        { x: 0.055, y: 0.26, z: 0.105, w: 0.042, h: 0.11, d: 0.028, tileTop: W, tint: [0.92, 0.16, 0.2] },
+        // Carrot nose (+Z) + coal eyes + coal buttons
+        { x: 0, y: 0.44, z: 0.115, w: 0.032, h: 0.032, d: 0.08, tileTop: W, tint: [1.0, 0.5, 0.12] },
+        { x: -0.038, y: 0.47, z: 0.086, w: 0.022, h: 0.022, d: 0.015, tileTop: W, tint: [0.14, 0.14, 0.16] },
+        { x: 0.038, y: 0.47, z: 0.086, w: 0.022, h: 0.022, d: 0.015, tileTop: W, tint: [0.14, 0.14, 0.16] },
+        { x: 0, y: 0.3, z: 0.118, w: 0.024, h: 0.024, d: 0.015, tileTop: W, tint: [0.15, 0.15, 0.18] },
+        { x: 0, y: 0.24, z: 0.118, w: 0.024, h: 0.024, d: 0.015, tileTop: W, tint: [0.15, 0.15, 0.18] },
+        // Twig arms
+        { x: -0.17, y: 0.31, z: 0, w: 0.14, h: 0.024, d: 0.024, tileTop: AtlasTile.TimberBeam },
+        { x: 0.17, y: 0.31, z: 0, w: 0.14, h: 0.024, d: 0.024, tileTop: AtlasTile.TimberBeam },
+        // Dapper charcoal top hat with holly band
+        { x: 0, y: 0.525, z: 0, w: 0.22, h: 0.022, d: 0.22, tileTop: W, tint: [0.18, 0.19, 0.23] },
+        { x: 0, y: 0.545, z: 0, w: 0.14, h: 0.024, d: 0.14, tileTop: W, tint: [0.9, 0.16, 0.2] },
+        { x: 0, y: 0.568, z: 0, w: 0.136, h: 0.1, d: 0.136, tileTop: W, tint: [0.18, 0.19, 0.23] },
+      ])
+    );
+
+    this.geometries.set(
+      'xmas_candy_cane',
+      buildCompositeBoxGeometry([
+        // Alternating red & white striped vertical shaft + curved hook
+        { x: 0, y: 0.0, z: 0, w: 0.048, h: 0.08, d: 0.048, tileTop: W, tint: [0.94, 0.16, 0.2] },
+        { x: 0, y: 0.08, z: 0, w: 0.048, h: 0.08, d: 0.048, tileTop: W, tint: [1.03, 1.03, 1.05] },
+        { x: 0, y: 0.16, z: 0, w: 0.048, h: 0.08, d: 0.048, tileTop: W, tint: [0.94, 0.16, 0.2] },
+        { x: 0, y: 0.24, z: 0, w: 0.048, h: 0.08, d: 0.048, tileTop: W, tint: [1.03, 1.03, 1.05] },
+        { x: 0.035, y: 0.32, z: 0, w: 0.118, h: 0.046, d: 0.048, tileTop: W, tint: [0.94, 0.16, 0.2] },
+        { x: 0.075, y: 0.25, z: 0, w: 0.046, h: 0.072, d: 0.048, tileTop: W, tint: [1.03, 1.03, 1.05] },
+      ])
+    );
+
+    this.geometries.set(
+      'xmas_roof_snow_cottage',
+      buildCompositeBoxGeometry([
+        // Fluffy snow drift along cottage ridge & eaves + sparkling icicles
+        { x: 0, y: 1.31, z: 0, w: 0.3, h: 0.055, d: 0.95, tileTop: W, tint: [1.04, 1.06, 1.1] },
+        { x: -0.53, y: 0.86, z: 0, w: 0.16, h: 0.048, d: 1.06, tileTop: W, tint: [1.02, 1.05, 1.1] },
+        { x: 0.53, y: 0.86, z: 0, w: 0.16, h: 0.048, d: 1.06, tileTop: W, tint: [1.02, 1.05, 1.1] },
+        // Hanging icicle teeth on left & right eaves
+        { x: -0.59, y: 0.68, z: -0.34, w: 0.032, h: 0.14, d: 0.032, tileTop: W, tint: [0.86, 0.96, 1.08] },
+        { x: -0.59, y: 0.71, z: 0.0, w: 0.032, h: 0.11, d: 0.032, tileTop: W, tint: [0.86, 0.96, 1.08] },
+        { x: -0.59, y: 0.67, z: 0.34, w: 0.032, h: 0.15, d: 0.032, tileTop: W, tint: [0.86, 0.96, 1.08] },
+        { x: 0.59, y: 0.69, z: -0.32, w: 0.032, h: 0.13, d: 0.032, tileTop: W, tint: [0.86, 0.96, 1.08] },
+        { x: 0.59, y: 0.71, z: 0.04, w: 0.032, h: 0.11, d: 0.032, tileTop: W, tint: [0.86, 0.96, 1.08] },
+        { x: 0.59, y: 0.67, z: 0.35, w: 0.032, h: 0.15, d: 0.032, tileTop: W, tint: [0.86, 0.96, 1.08] },
+      ])
+    );
+
+    this.geometries.set(
+      'xmas_roof_snow_modular',
+      buildCompositeBoxGeometry([
+        { x: 0, y: 0.43, z: 0, w: 0.14, h: 0.045, d: 0.52, tileTop: W, tint: [1.04, 1.06, 1.1] },
+        { x: -0.25, y: 0.08, z: 0, w: 0.1, h: 0.04, d: 0.52, tileTop: W, tint: [1.02, 1.05, 1.1] },
+        { x: 0.25, y: 0.08, z: 0, w: 0.1, h: 0.04, d: 0.52, tileTop: W, tint: [1.02, 1.05, 1.1] },
+        { x: -0.28, y: -0.02, z: -0.14, w: 0.026, h: 0.1, d: 0.026, tileTop: W, tint: [0.86, 0.96, 1.08] },
+        { x: -0.28, y: -0.01, z: 0.14, w: 0.026, h: 0.09, d: 0.026, tileTop: W, tint: [0.86, 0.96, 1.08] },
+        { x: 0.28, y: -0.02, z: -0.14, w: 0.026, h: 0.1, d: 0.026, tileTop: W, tint: [0.86, 0.96, 1.08] },
+        { x: 0.28, y: -0.01, z: 0.14, w: 0.026, h: 0.09, d: 0.026, tileTop: W, tint: [0.86, 0.96, 1.08] },
+      ])
+    );
+
+    this.geometries.set(
+      'xmas_sleigh_reindeer',
+      buildCompositeBoxGeometry([
+        // Golden runners & crimson sleigh carriage (faces +Z)
+        { x: -0.22, y: -0.12, z: -0.55, w: 0.05, h: 0.05, d: 1.05, tileTop: W, tint: [1.0, 0.84, 0.28] },
+        { x: 0.22, y: -0.12, z: -0.55, w: 0.05, h: 0.05, d: 1.05, tileTop: W, tint: [1.0, 0.84, 0.28] },
+        { x: 0, y: -0.05, z: -0.58, w: 0.52, h: 0.24, d: 0.82, tileTop: W, tint: [0.9, 0.15, 0.19] },
+        { x: 0, y: 0.18, z: -0.92, w: 0.52, h: 0.18, d: 0.14, tileTop: W, tint: [0.85, 0.13, 0.17] },
+        // Santa in crimson coat + white beard + bulging gift sack!
+        { x: 0, y: 0.19, z: -0.45, w: 0.24, h: 0.22, d: 0.22, tileTop: W, tint: [0.95, 0.18, 0.22] },
+        { x: 0, y: 0.4, z: -0.45, w: 0.16, h: 0.16, d: 0.16, tileTop: W, tint: [1.04, 1.04, 1.06] },
+        { x: 0, y: 0.18, z: -0.76, w: 0.36, h: 0.3, d: 0.3, tileTop: W, tint: [0.76, 0.58, 0.38] },
+        // Golden harness reins
+        { x: -0.14, y: 0.1, z: 0.25, w: 0.025, h: 0.025, d: 0.95, tileTop: W, tint: [1.0, 0.86, 0.34] },
+        { x: 0.14, y: 0.1, z: 0.25, w: 0.025, h: 0.025, d: 0.95, tileTop: W, tint: [1.0, 0.86, 0.34] },
+        // Pair of bounding reindeer + glowing Rudolph nose at +Z lead!
+        { x: -0.18, y: 0.02, z: 0.55, w: 0.16, h: 0.16, d: 0.42, tileTop: AtlasTile.TrunkBark },
+        { x: -0.18, y: 0.16, z: 0.74, w: 0.12, h: 0.16, d: 0.14, tileTop: AtlasTile.TrunkBark },
+        { x: 0.18, y: 0.04, z: 0.62, w: 0.16, h: 0.16, d: 0.42, tileTop: AtlasTile.TrunkBark },
+        { x: 0.18, y: 0.18, z: 0.81, w: 0.12, h: 0.16, d: 0.14, tileTop: AtlasTile.TrunkBark },
+        // Antlers + bright red Rudolph nose
+        { x: -0.18, y: 0.32, z: 0.74, w: 0.22, h: 0.09, d: 0.04, tileTop: W, tint: [0.88, 0.76, 0.58] },
+        { x: 0.18, y: 0.34, z: 0.81, w: 0.22, h: 0.09, d: 0.04, tileTop: W, tint: [0.88, 0.76, 0.58] },
+        { x: 0.18, y: 0.22, z: 0.91, w: 0.065, h: 0.065, d: 0.065, tileTop: W, tint: [1.1, 0.2, 0.2] },
+      ])
+    );
+
+    // --- HALLOWEEN ISLAND PROPS ---
+    this.geometries.set(
+      'hw_jack_o_lantern',
+      buildCompositeBoxGeometry([
+        // Plump ribbed pumpkin body + twisted green stem (faces +Z)
+        { x: 0, y: 0.0, z: 0, w: 0.22, h: 0.18, d: 0.2, tileTop: W, tint: [0.96, 0.45, 0.09] },
+        { x: 0, y: 0.015, z: 0, w: 0.16, h: 0.185, d: 0.225, tileTop: W, tint: [1.0, 0.52, 0.12] },
+        { x: 0, y: 0.015, z: 0, w: 0.24, h: 0.16, d: 0.15, tileTop: W, tint: [0.92, 0.4, 0.08] },
+        { x: 0.01, y: 0.18, z: -0.01, w: 0.042, h: 0.055, d: 0.042, tileTop: AtlasTile.FoliagePine, shade: 0.95 },
+        { x: 0.028, y: 0.225, z: -0.01, w: 0.036, h: 0.028, d: 0.032, tileTop: AtlasTile.FoliagePine, shade: 0.88 },
+      ])
+    );
+
+    this.geometries.set(
+      'hw_jack_o_lantern_glow',
+      buildCompositeBoxGeometry([
+        // Unlit glowing eyes & jagged grin on +Z face of hw_jack_o_lantern
+        { x: -0.046, y: 0.11, z: 0.115, w: 0.038, h: 0.036, d: 0.012, tileTop: W, tint: [1.08, 0.86, 0.22] },
+        { x: 0.046, y: 0.11, z: 0.115, w: 0.038, h: 0.036, d: 0.012, tileTop: W, tint: [1.08, 0.86, 0.22] },
+        { x: 0, y: 0.048, z: 0.115, w: 0.115, h: 0.028, d: 0.012, tileTop: W, tint: [1.08, 0.76, 0.16] },
+        { x: -0.048, y: 0.062, z: 0.115, w: 0.026, h: 0.024, d: 0.012, tileTop: W, tint: [1.08, 0.76, 0.16] },
+        { x: 0.048, y: 0.062, z: 0.115, w: 0.026, h: 0.024, d: 0.012, tileTop: W, tint: [1.08, 0.76, 0.16] },
+      ])
+    );
+
+    this.geometries.set(
+      'hw_hanging_ghost',
+      buildCompositeBoxGeometry([
+        // Cute floating sheet-ghost with wavy hem & dark hollow eyes (origin near top cord y = 0)
+        { x: 0, y: -0.14, z: 0, w: 0.13, h: 0.14, d: 0.13, tileTop: W, tint: [0.98, 1.0, 1.05] },
+        { x: 0, y: -0.22, z: 0, w: 0.16, h: 0.09, d: 0.16, tileTop: W, tint: [0.94, 0.97, 1.04] },
+        { x: -0.05, y: -0.27, z: 0.04, w: 0.045, h: 0.055, d: 0.045, tileTop: W, tint: [0.92, 0.96, 1.04] },
+        { x: 0.05, y: -0.27, z: -0.04, w: 0.045, h: 0.055, d: 0.045, tileTop: W, tint: [0.92, 0.96, 1.04] },
+        // Spooky eyes on +Z & -Z
+        { x: -0.028, y: -0.09, z: 0.067, w: 0.022, h: 0.028, d: 0.01, tileTop: W, tint: [0.1, 0.1, 0.16] },
+        { x: 0.028, y: -0.09, z: 0.067, w: 0.022, h: 0.028, d: 0.01, tileTop: W, tint: [0.1, 0.1, 0.16] },
+      ])
+    );
+
+    this.geometries.set(
+      'hw_cobweb',
+      buildCompositeBoxGeometry([
+        // Delicate criss-crossed white cobweb strands in XY plane
+        { x: 0, y: 0, z: 0, w: 0.28, h: 0.014, d: 0.014, tileTop: W, tint: [0.94, 0.96, 1.0] },
+        { x: 0, y: -0.14, z: 0, w: 0.014, h: 0.28, d: 0.014, tileTop: W, tint: [0.94, 0.96, 1.0] },
+        { x: 0.06, y: -0.06, z: 0, w: 0.2, h: 0.012, d: 0.012, tileTop: W, tint: [0.9, 0.92, 0.98] },
+        { x: -0.06, y: -0.06, z: 0, w: 0.2, h: 0.012, d: 0.012, tileTop: W, tint: [0.9, 0.92, 0.98] },
+        { x: 0, y: -0.1, z: 0, w: 0.18, h: 0.012, d: 0.012, tileTop: W, tint: [0.88, 0.9, 0.96] },
+      ])
+    );
+
+    this.geometries.set(
+      'hw_gravestone',
+      buildCompositeBoxGeometry([
+        // Weathered stone plinth + stepped rounded headstone + cross relief + wax candle
+        { x: 0, y: 0, z: 0, w: 0.24, h: 0.05, d: 0.14, tileTop: AtlasTile.CliffSide, shade: 0.82 },
+        { x: 0, y: 0.05, z: 0, w: 0.19, h: 0.22, d: 0.08, tileTop: AtlasTile.CliffTop, shade: 0.88 },
+        { x: 0, y: 0.27, z: 0, w: 0.13, h: 0.05, d: 0.08, tileTop: AtlasTile.CliffTop, shade: 0.92 },
+        // Wax candle & glowing amber flame at base
+        { x: 0.08, y: 0.05, z: 0.06, w: 0.032, h: 0.055, d: 0.032, tileTop: W, tint: [0.98, 0.94, 0.82] },
+        { x: 0.08, y: 0.105, z: 0.06, w: 0.022, h: 0.032, d: 0.022, tileTop: W, tint: [1.1, 0.78, 0.2] },
+      ])
+    );
+
+    this.geometries.set(
+      'hw_bat',
+      buildCompositeBoxGeometry([
+        // Dark velvet bat body + scalloped outstretched wings + tiny ears
+        { x: 0, y: 0, z: 0, w: 0.06, h: 0.05, d: 0.1, tileTop: W, tint: [0.16, 0.12, 0.22] },
+        { x: -0.02, y: 0.035, z: 0.03, w: 0.018, h: 0.028, d: 0.018, tileTop: W, tint: [0.16, 0.12, 0.22] },
+        { x: 0.02, y: 0.035, z: 0.03, w: 0.018, h: 0.028, d: 0.018, tileTop: W, tint: [0.16, 0.12, 0.22] },
+        { x: -0.11, y: 0.01, z: 0, w: 0.17, h: 0.018, d: 0.09, tileTop: W, tint: [0.22, 0.15, 0.3] },
+        { x: 0.11, y: 0.01, z: 0, w: 0.17, h: 0.018, d: 0.09, tileTop: W, tint: [0.22, 0.15, 0.3] },
+      ])
+    );
+
+    this.geometries.set(
+      'hw_flying_witch',
+      buildCompositeBoxGeometry([
+        // Wooden broomstick + golden bristle bundle + cloaked witch + tall pointed hat (faces +Z)
+        { x: 0, y: 0, z: 0, w: 0.05, h: 0.05, d: 1.15, tileTop: AtlasTile.TimberBeam },
+        { x: 0, y: -0.02, z: -0.62, w: 0.18, h: 0.14, d: 0.32, tileTop: W, tint: [0.9, 0.72, 0.32] },
+        { x: 0, y: 0.05, z: 0.05, w: 0.2, h: 0.28, d: 0.24, tileTop: W, tint: [0.16, 0.12, 0.26] },
+        { x: 0, y: 0.32, z: 0.08, w: 0.13, h: 0.13, d: 0.13, tileTop: W, tint: [0.68, 0.88, 0.58] },
+        { x: 0, y: 0.44, z: 0.08, w: 0.28, h: 0.03, d: 0.28, tileTop: W, tint: [0.14, 0.1, 0.22] },
+        { x: 0, y: 0.47, z: 0.08, w: 0.14, h: 0.18, d: 0.14, tileTop: W, tint: [0.18, 0.12, 0.28] },
+        { x: 0, y: 0.64, z: 0.04, w: 0.07, h: 0.12, d: 0.07, tileTop: W, tint: [0.18, 0.12, 0.28] },
       ])
     );
   }

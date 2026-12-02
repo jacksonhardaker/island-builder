@@ -266,4 +266,55 @@ export class CozyAudioEngine {
       osc.stop(start + 0.45);
     });
   }
+
+  public playSleighBells(): void {
+    if (this.muted || !this.initialized || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+
+    const t = this.ctx.currentTime;
+    // Soft distant crystalline sleigh-bell shimmer (4 gentle rhythmic shakes)
+    const bellClusters = [1567.98, 1975.53, 2349.32, 2637.02];
+    for (let shake = 0; shake < 4; shake++) {
+      const baseT = t + shake * 0.24;
+      bellClusters.forEach((freq, idx) => {
+        if (!this.ctx || !this.masterGain) return;
+        const osc = this.ctx.createOscillator();
+        const env = this.ctx.createGain();
+        osc.type = 'sine';
+        const start = baseT + idx * 0.014;
+        osc.frequency.setValueAtTime(freq * (1 + (shake % 2) * 0.015), start);
+        env.gain.setValueAtTime(0.0005, start);
+        env.gain.linearRampToValueAtTime(0.022, start + 0.008);
+        env.gain.exponentialRampToValueAtTime(0.0004, start + 0.19);
+        osc.connect(env);
+        env.connect(this.masterGain);
+        osc.start(start);
+        osc.stop(start + 0.21);
+      });
+    }
+  }
+
+  public playSpookyChime(): void {
+    if (this.muted || !this.initialized || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+
+    const t = this.ctx.currentTime;
+    // Gentle mystical music-box celesta phrase when the Halloween witch flies overhead
+    const notes = [659.25, 783.99, 932.33, 783.99];
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const env = this.ctx.createGain();
+      osc.type = 'triangle';
+      const start = t + idx * 0.16;
+      osc.frequency.setValueAtTime(freq, start);
+      env.gain.setValueAtTime(0.0005, start);
+      env.gain.linearRampToValueAtTime(0.038, start + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.0005, start + 0.36);
+      osc.connect(env);
+      env.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.38);
+    });
+  }
 }

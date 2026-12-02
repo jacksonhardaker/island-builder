@@ -37,6 +37,7 @@ import { TiltShiftComposer } from './postfx/TiltShiftComposer';
 import { getPrefabMetadata } from './prefabs/PrefabCatalog';
 import { VoxelPrefabCatalog } from './prefabs/VoxelPrefabBuilder';
 import { SeasonalDecorationSystem } from './seasons/SeasonalDecorationSystem';
+import { SeasonalSkyAndLifeSystem } from './seasons/SeasonalSkyAndLifeSystem';
 import { buildChunkTerrainGeometry } from './terrain/ChunkVoxelMesher';
 import { createPixelAtlasTexture } from './textures/PixelAtlasGenerator';
 import { SmoothWaterSystem } from './water/SmoothWaterSystem';
@@ -88,6 +89,7 @@ export class SceneManager {
 
   // Fixed pool of real 3D PointLights for High Quality mode (constant count avoids shader recompilation!)
   private readonly pointLightPool: THREE.PointLight[] = [];
+  private baseLightEmitters: LightEmitterSpec[] = [];
   private lightEmitters: LightEmitterSpec[] = [];
   private lastLightSortTarget = new THREE.Vector3(999, 999, 999);
   private cachedWorldRef: ChunkedWorld | null = null;
@@ -178,10 +180,12 @@ export class SceneManager {
   private weatherController!: WeatherController;
   private weatherRenderer!: WeatherRenderer;
   private seasonalDecorations!: SeasonalDecorationSystem;
+  private seasonalSkyLife!: SeasonalSkyAndLifeSystem;
   private activeBiomeId: IslandBiomeId = DEFAULT_BIOME_ID;
   private activeSeason: SeasonThemeId = 'none';
   private lastWeatherType: WeatherType = 'clear';
   public onWeatherUpdate?: (state: WeatherState) => void;
+  public onSeasonalFlyby?: (season: SeasonThemeId) => void;
   private readonly overcastSkyColor = new THREE.Color('#64768a');
   private readonly overcastHorizonColor = new THREE.Color('#8e9fae');
   private readonly lightningColor = new THREE.Color('#e8f2ff');
@@ -261,6 +265,9 @@ export class SceneManager {
       uniforms: {
         uZenith: { value: new THREE.Color('#3f9be0') },
         uHorizon: { value: new THREE.Color('#bce8ff') },
+        uTime: { value: 0 },
+        uSeason: { value: 0 }, // 0 = none, 1 = christmas, 2 = halloween
+        uNightAmount: { value: 0 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vWorldDir;
@@ -273,10 +280,50 @@ export class SceneManager {
       fragmentShader: /* glsl */ `
         uniform vec3 uZenith;
         uniform vec3 uHorizon;
+        uniform float uTime;
+        uniform float uSeason;
+        uniform float uNightAmount;
         varying vec3 vWorldDir;
+
+        float skyHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+
         void main() {
-          float h = clamp(vWorldDir.y * 1.45 + 0.08, 0.0, 1.0);
+          vec3 dir = normalize(vWorldDir);
+          float h = clamp(dir.y * 1.45 + 0.08, 0.0, 1.0);
           vec3 col = mix(uHorizon, uZenith, pow(h, 0.75));
+
+          if (uNightAmount > 0.04 && dir.y > 0.03) {
+            // Subtle twinkling starfield at Dusk / Night / Dawn
+            vec2 starCell = floor(dir.xz / max(0.18, dir.y + 0.25) * 42.0);
+            float rnd = skyHash(starCell);
+            if (rnd > 0.986) {
+              float tw = 0.55 + 0.45 * sin(uTime * 2.6 + rnd * 90.0);
+              col += vec3(0.85, 0.92, 1.0) * tw * uNightAmount * smoothstep(0.03, 0.28, dir.y) * 0.55;
+            }
+
+            if (uSeason > 0.5 && uSeason < 1.5) {
+              // December Aurora Borealis: undulating emerald, cyan & rose curtains!
+              float az = atan(dir.z, dir.x);
+              float wave1 = sin(az * 4.0 + uTime * 0.28 + sin(az * 2.0 - uTime * 0.17) * 1.6);
+              float wave2 = sin(az * 7.0 - uTime * 0.36 + 1.4);
+              float bandCenter = 0.34 + wave1 * 0.08 + wave2 * 0.03;
+              float curtain = exp(-pow((dir.y - bandCenter) / 0.13, 2.0));
+              float shimmer = 0.55 + 0.45 * sin(az * 13.0 + uTime * 0.85);
+              vec3 auroraCol = mix(vec3(0.16, 0.92, 0.62), vec3(0.24, 0.72, 0.98), 0.5 + 0.5 * wave2);
+              auroraCol = mix(auroraCol, vec3(0.76, 0.44, 0.96), clamp((dir.y - bandCenter) * 3.5, 0.0, 1.0));
+              col += auroraCol * curtain * shimmer * uNightAmount * 0.42;
+            } else if (uSeason > 1.5) {
+              // October Halloween: eerie mystic violet & harvest-amber horizon mist!
+              float az = atan(dir.z, dir.x);
+              float mist = exp(-pow(max(0.0, dir.y - 0.06) / 0.16, 2.0));
+              float swirl = 0.5 + 0.5 * sin(az * 3.0 + uTime * 0.24);
+              vec3 spookyGlow = mix(vec3(0.56, 0.22, 0.85), vec3(0.95, 0.45, 0.14), swirl);
+              col += spookyGlow * mist * uNightAmount * 0.32;
+            }
+          }
+
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -457,11 +504,15 @@ export class SceneManager {
     this.villagerSystem = new VillagerSystem(this.propCatalog, this.staticPropMaterial);
     this.weatherController = new WeatherController(DEFAULT_BIOME_ID);
     this.weatherRenderer = new WeatherRenderer();
-    this.seasonalDecorations = new SeasonalDecorationSystem();
+    this.seasonalDecorations = new SeasonalDecorationSystem(this.propCatalog, this.staticPropMaterial);
+    this.seasonalSkyLife = new SeasonalSkyAndLifeSystem(this.propCatalog, this.staticPropMaterial);
+    this.seasonalSkyLife.onSleighFlyby = () => this.onSeasonalFlyby?.('christmas');
+    this.seasonalSkyLife.onSpookyFlyby = () => this.onSeasonalFlyby?.('halloween');
     this.ambientGroup.add(this.aquaticLife.group);
     this.ambientGroup.add(this.villagerSystem.group);
     this.ambientGroup.add(this.weatherRenderer.group);
     this.ambientGroup.add(this.seasonalDecorations.group);
+    this.ambientGroup.add(this.seasonalSkyLife.group);
 
     // Soft additive sunlit glow halo shown under the hovered island in Archipelago View
     const haloGeo = new THREE.PlaneGeometry(2, 2);
@@ -754,6 +805,9 @@ export class SceneManager {
       .copy(l.skyHorizonColor)
       .lerp(this.overcastHorizonColor, cloud * 0.45)
       .lerp(this.lightningColor, flash * 0.35);
+    this.skyDomeMaterial.uniforms.uSeason.value =
+      this.activeSeason === 'christmas' ? 1.0 : this.activeSeason === 'halloween' ? 2.0 : 0.0;
+    this.skyDomeMaterial.uniforms.uNightAmount.value = l.lanternGlowStrength * (1 - cloud * 0.45);
   }
 
   private updateSunShadowPosition(): void {
@@ -1470,10 +1524,22 @@ export class SceneManager {
     this.applyLightingState(this.currentLighting);
   }
 
+  private rebuildCombinedLightEmitters(): void {
+    const seasonal = this.isArchipelagoMode() ? [] : this.seasonalDecorations.getLightEmitters();
+    this.lightEmitters = [...this.baseLightEmitters, ...seasonal];
+    this.beaconMaterial.color.set(this.activeSeason === 'halloween' ? '#67f5a3' : '#ffe999');
+  }
+
   public setActiveSeason(season: SeasonThemeId): void {
     this.activeSeason = season;
     this.weatherController.setBiomeAndSeason(this.activeBiomeId, season);
-    this.seasonalDecorations.syncFromWorld(this.cachedWorldRef, this.activeSeason, !this.isArchipelagoMode());
+    this.villagerSystem.setActiveSeason(season);
+    const inIsland = !this.isArchipelagoMode();
+    this.seasonalDecorations.syncFromWorld(this.cachedWorldRef, this.activeSeason, inIsland, this.activeBiomeId);
+    this.seasonalSkyLife.syncFromWorld(this.cachedWorldRef, this.activeSeason, inIsland);
+    this.rebuildCombinedLightEmitters();
+    this.refreshLightsForQualityAndView(true);
+    this.applyLightingState(this.currentLighting);
   }
 
   public getWeatherState(): WeatherState {
@@ -1624,12 +1690,16 @@ export class SceneManager {
       }
       this.deferredStrokeFinalization = true;
     } else {
+      const inIsland = !this.isArchipelagoMode();
       this.rebuildInstancedProps(world);
+      this.villagerSystem.setActiveSeason(this.activeSeason);
+      this.seasonalDecorations.syncFromWorld(world, this.activeSeason, inIsland, this.activeBiomeId);
+      this.seasonalSkyLife.syncFromWorld(world, this.activeSeason, inIsland);
+      this.rebuildCombinedLightEmitters();
       this.refreshLightsForQualityAndView(true);
       this.waterSystem.syncFromWorld(world);
       this.bakeSmoothCursorHeightfield(world);
-      this.villagerSystem.syncFromWorld(world, !this.isArchipelagoMode());
-      this.seasonalDecorations.syncFromWorld(world, this.activeSeason, !this.isArchipelagoMode());
+      this.villagerSystem.syncFromWorld(world, inIsland);
       this.renderer.shadowMap.needsUpdate = true;
       this.deferredStrokeFinalization = false;
     }
@@ -1652,6 +1722,7 @@ export class SceneManager {
     this.beaconBatch = null;
     this.rotorStates = [];
     this.chimneyOrigins = [];
+    this.baseLightEmitters = [];
     this.lightEmitters = [];
     const beaconMatrices: THREE.Matrix4[] = [];
 
@@ -1784,7 +1855,7 @@ export class SceneManager {
             .applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
           this.chimneyOrigins.push(new THREE.Vector3(worldX, baseY, worldZ).add(chimneyOffset));
           colorScratch.set('#ffaa4c');
-          this.lightEmitters.push({
+          this.baseLightEmitters.push({
             x: worldX,
             y: baseY + 0.82 * this.propScaleMultiplier,
             z: worldZ,
@@ -1798,7 +1869,7 @@ export class SceneManager {
           });
         } else if (prefabId === 'timber_room') {
           colorScratch.set('#ffb454');
-          this.lightEmitters.push({
+          this.baseLightEmitters.push({
             x: worldX,
             y: baseY + 0.32 * this.propScaleMultiplier,
             z: worldZ,
@@ -1812,7 +1883,7 @@ export class SceneManager {
           });
         } else if (prefabId === 'lantern') {
           colorScratch.set('#ffbe5c');
-          this.lightEmitters.push({
+          this.baseLightEmitters.push({
             x: worldX,
             y: baseY + 0.55 * this.propScaleMultiplier,
             z: worldZ,
@@ -1826,12 +1897,13 @@ export class SceneManager {
           });
         } else if (prefabId === 'lighthouse') {
           beaconMatrices.push(new THREE.Matrix4().copy(dummy.matrix));
-          colorScratch.set('#ffe28a');
-          this.lightEmitters.push({
+          const bHex = this.activeSeason === 'halloween' ? '#52f28a' : '#ffe28a';
+          colorScratch.set(bHex);
+          this.baseLightEmitters.push({
             x: worldX,
             y: baseY + 1.98 * this.propScaleMultiplier,
             z: worldZ,
-            hex: '#ffe28a',
+            hex: bHex,
             r: colorScratch.r,
             g: colorScratch.g,
             b: colorScratch.b,
@@ -2260,6 +2332,7 @@ export class SceneManager {
     }
 
     this.sharedShaderUniforms.uTime.value = elapsedSeconds;
+    this.skyDomeMaterial.uniforms.uTime.value = elapsedSeconds;
 
     if (this.isArchipelagoMode()) {
       const targetOp = this.hoveredArchIslandId ? 1.0 : 0.0;
@@ -2316,7 +2389,11 @@ export class SceneManager {
         const s = 0.65 + t * 1.15;
         puff.mesh.scale.set(s, s, s);
         const puffMat = puff.mesh.material as THREE.MeshBasicMaterial;
-        puffMat.color.set('#ffffff').lerp(this.currentLighting.skyHorizonColor, 0.28);
+        const baseSmokeHex =
+          this.activeSeason === 'halloween' && this.currentLighting.lanternGlowStrength > 0.2
+            ? '#d9b8ff'
+            : '#ffffff';
+        puffMat.color.set(baseSmokeHex).lerp(this.currentLighting.skyHorizonColor, 0.28);
         puffMat.opacity = Math.sin(t * Math.PI) * 0.46;
       }
     } else {
@@ -2336,7 +2413,12 @@ export class SceneManager {
       const weatherState = this.weatherController.update(dt);
       this.sharedShaderUniforms.uWindStrength.value = weatherState.windStrength;
       this.weatherRenderer.update(dt, elapsedSeconds, this.cameraTarget, weatherState);
-      this.seasonalDecorations.update(elapsedSeconds, this.currentLighting.lanternGlowStrength);
+      this.seasonalDecorations.update(
+        elapsedSeconds,
+        this.currentLighting.lanternGlowStrength,
+        weatherState.windStrength
+      );
+      this.seasonalSkyLife.update(dt, elapsedSeconds, this.currentLighting.lanternGlowStrength);
       this.applyLightingState(this.currentLighting);
       if (
         weatherState.current !== this.lastWeatherType ||
@@ -2399,6 +2481,7 @@ export class SceneManager {
     this.villagerSystem.dispose();
     this.weatherRenderer.dispose();
     this.seasonalDecorations.dispose();
+    this.seasonalSkyLife.dispose();
     this.propCatalog.dispose();
     this.atlasTexture.dispose();
     this.lanternTexture.dispose();

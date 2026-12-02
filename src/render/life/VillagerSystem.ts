@@ -8,6 +8,7 @@ import {
   VillagerPoiKind,
 } from '../../core/life/DwellingAnalyzer';
 import { PopulationLifecycleEngine } from '../../core/life/PopulationLifecycleEngine';
+import { SeasonThemeId } from '../../core/seasons/SeasonalEventManager';
 import {
   DEATH_FADE_DURATION_SEC,
   ELDERLY_HAIR_HEX,
@@ -276,6 +277,9 @@ export class VillagerSystem {
   private readonly headBatch: THREE.InstancedMesh;
   private readonly hairBatch: THREE.InstancedMesh;
   private readonly femaleHairBatch: THREE.InstancedMesh;
+  private readonly santaHatBatch: THREE.InstancedMesh;
+  private readonly witchHatBatch: THREE.InstancedMesh;
+  private readonly pumpkinHatBatch: THREE.InstancedMesh;
   private readonly spiritBatch: THREE.InstancedMesh;
 
   private readonly leftEyeBatch: THREE.InstancedMesh;
@@ -314,6 +318,7 @@ export class VillagerSystem {
 
   private readonly lifecycle = new PopulationLifecycleEngine();
   private readonly agents: VillagerAgent[] = [];
+  private activeSeason: SeasonThemeId = 'none';
   private census: IslandLivingCensus = {
     dwellings: [],
     totalVillagerCapacity: 0,
@@ -388,6 +393,9 @@ export class VillagerSystem {
     this.headBatch = makeBatch('villager_head');
     this.hairBatch = makeBatch('villager_hair');
     this.femaleHairBatch = makeBatch('villager_hair_long');
+    this.santaHatBatch = makeBatch('villager_hat_santa');
+    this.witchHatBatch = makeBatch('villager_hat_witch');
+    this.pumpkinHatBatch = makeBatch('villager_hat_pumpkin');
     this.spiritBatch = makeFaceBatch(catalog.getGeometry('villager_spirit')!, this.spiritMaterial);
     this.caneBatch = makeBatch('villager_cane');
 
@@ -419,6 +427,9 @@ export class VillagerSystem {
       this.headBatch,
       this.hairBatch,
       this.femaleHairBatch,
+      this.santaHatBatch,
+      this.witchHatBatch,
+      this.pumpkinHatBatch,
       this.spiritBatch,
       this.leftEyeBatch,
       this.rightEyeBatch,
@@ -494,6 +505,24 @@ export class VillagerSystem {
 
   public getCensus(): IslandLivingCensus {
     return this.census;
+  }
+
+  public setActiveSeason(season: SeasonThemeId): void {
+    this.activeSeason = season;
+    if (season === 'none') {
+      for (let i = 0; i < MAX_ISLAND_VILLAGERS; i++) {
+        this.santaHatBatch.setMatrixAt(i, this.hiddenMatrix);
+        this.witchHatBatch.setMatrixAt(i, this.hiddenMatrix);
+        this.pumpkinHatBatch.setMatrixAt(i, this.hiddenMatrix);
+      }
+      this.santaHatBatch.instanceMatrix.needsUpdate = true;
+      this.witchHatBatch.instanceMatrix.needsUpdate = true;
+      this.pumpkinHatBatch.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  public getActiveSeason(): SeasonThemeId {
+    return this.activeSeason;
   }
 
   private syncInstanceColors(): void {
@@ -1310,6 +1339,29 @@ export class VillagerSystem {
         this.hairBatch.setMatrixAt(i, this.jointMatA);
         this.femaleHairBatch.setMatrixAt(i, this.hiddenMatrix);
       }
+
+      // Festive & Spooky Seasonal Villager Hats (parented directly to headMat!)
+      if (!isDead && this.activeSeason === 'christmas') {
+        this.deriveChildMatrix(this.headMat, this.jointMatB, 0, 0, 0, 0, 0, 0);
+        this.santaHatBatch.setMatrixAt(i, this.jointMatB);
+        this.witchHatBatch.setMatrixAt(i, this.hiddenMatrix);
+        this.pumpkinHatBatch.setMatrixAt(i, this.hiddenMatrix);
+      } else if (!isDead && this.activeSeason === 'halloween') {
+        this.deriveChildMatrix(this.headMat, this.jointMatB, 0, 0, 0, 0, 0, 0);
+        this.santaHatBatch.setMatrixAt(i, this.hiddenMatrix);
+        if (isToddler || isKid) {
+          this.pumpkinHatBatch.setMatrixAt(i, this.jointMatB);
+          this.witchHatBatch.setMatrixAt(i, this.hiddenMatrix);
+        } else {
+          this.witchHatBatch.setMatrixAt(i, this.jointMatB);
+          this.pumpkinHatBatch.setMatrixAt(i, this.hiddenMatrix);
+        }
+      } else {
+        this.santaHatBatch.setMatrixAt(i, this.hiddenMatrix);
+        this.witchHatBatch.setMatrixAt(i, this.hiddenMatrix);
+        this.pumpkinHatBatch.setMatrixAt(i, this.hiddenMatrix);
+      }
+
       this.updateAnimatedFace(i, ag, this.headMat, dt, elapsedSeconds, chattingWithNeighbor);
 
       // Subtle floating luminous spirit when an elder naturally passes away
@@ -1459,6 +1511,9 @@ export class VillagerSystem {
       this.caneBatch.setMatrixAt(i, this.hiddenMatrix);
       this.bellyBatch.setMatrixAt(i, this.hiddenMatrix);
       this.femaleHairBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.santaHatBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.witchHatBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.pumpkinHatBatch.setMatrixAt(i, this.hiddenMatrix);
       this.spiritBatch.setMatrixAt(i, this.hiddenMatrix);
     }
 

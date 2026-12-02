@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   parseSeasonQueryOverride,
@@ -10,9 +11,13 @@ import {
   getBiomeSpec,
 } from '../src/core/world/BiomeDefinitions';
 import { createIslandForBiome } from '../src/core/world/WorldGenerator';
+import { VillagerSystem } from '../src/render/life/VillagerSystem';
+import { VoxelPrefabCatalog } from '../src/render/prefabs/VoxelPrefabBuilder';
+import { SeasonalDecorationSystem } from '../src/render/seasons/SeasonalDecorationSystem';
+import { SeasonalSkyAndLifeSystem } from '../src/render/seasons/SeasonalSkyAndLifeSystem';
 import { IslandSaveStore } from '../src/storage/IslandSaveStore';
 
-describe('Island Biomes, Dynamic Weather & Seasonal Decorations', () => {
+describe('Island Biomes, Dynamic Weather & Epic Seasonal Spectacles', () => {
   it('defines 7 distinct biomes including Misty Bayou and generates valid islands for each', () => {
     expect(BIOME_CATALOG.length).toBe(7);
     expect(BIOME_CATALOG.map((b) => b.id)).toContain('misty_swamp');
@@ -68,7 +73,6 @@ describe('Island Biomes, Dynamic Weather & Seasonal Decorations', () => {
     expect(resolveActiveSeason('auto', octDate, '')).toBe('halloween');
     expect(resolveActiveSeason('auto', julDate, '')).toBe('none');
 
-    // Query parameter override takes top priority over calendar and saved preference
     expect(parseSeasonQueryOverride('?season=christmas')).toBe('christmas');
     expect(parseSeasonQueryOverride('?season=halloween')).toBe('halloween');
     expect(parseSeasonQueryOverride('?season=none')).toBe('none');
@@ -76,5 +80,97 @@ describe('Island Biomes, Dynamic Weather & Seasonal Decorations', () => {
     expect(resolveActiveSeason('off', julDate, '?season=christmas')).toBe('christmas');
     expect(resolveActiveSeason('auto', julDate, '?season=halloween')).toBe('halloween');
     expect(resolveActiveSeason('christmas', decDate, '?season=none')).toBe('none');
+  });
+
+  it('decorates trees, houses & landmarks across biomes with wind-synced ornaments, gifts, snowmen, pumpkins, ghosts & colored light emitters', () => {
+    const catalog = new VoxelPrefabCatalog();
+    const mat = new THREE.MeshStandardMaterial();
+    const deco = new SeasonalDecorationSystem(catalog, mat);
+
+    const alpineWorld = createIslandForBiome('alpine_snowcap', 42);
+    deco.syncFromWorld(alpineWorld, 'christmas', true, 'alpine_snowcap');
+    const alpineXmas = deco.getCounts();
+    expect(alpineXmas.bulbs).toBeGreaterThan(100);
+    expect(alpineXmas.stars).toBeGreaterThan(0);
+    expect(alpineXmas.wreaths).toBeGreaterThan(0);
+    expect(alpineXmas.gifts).toBeGreaterThan(0);
+    expect(alpineXmas.candyCanes).toBeGreaterThan(0);
+    expect(alpineXmas.roofSnow).toBeGreaterThan(0);
+    expect(alpineXmas.snowmen).toBeGreaterThan(0);
+    expect(alpineXmas.lightEmitters).toBeGreaterThan(0);
+    deco.update(4.2, 0.85, 1.4);
+
+    // Hot desert biome gets palm candy spirals, wreaths & gifts, while skipping snow caps & snowmen
+    const desertWorld = createIslandForBiome('desert_oasis', 42);
+    deco.syncFromWorld(desertWorld, 'christmas', true, 'desert_oasis');
+    const desertXmas = deco.getCounts();
+    expect(desertXmas.bulbs).toBeGreaterThan(60);
+    expect(desertXmas.wreaths).toBeGreaterThan(0);
+    expect(desertXmas.gifts).toBeGreaterThan(0);
+    expect(desertXmas.roofSnow).toBe(0);
+    expect(desertXmas.snowmen).toBe(0);
+
+    // Halloween populates grinning pumpkins, hanging ghosts, cobwebs, gravestones & spooky light emitters
+    const swampWorld = createIslandForBiome('misty_swamp', 42);
+    deco.syncFromWorld(swampWorld, 'halloween', true, 'misty_swamp');
+    const swampHw = deco.getCounts();
+    expect(swampHw.pumpkins).toBeGreaterThanOrEqual(3);
+    expect(swampHw.ghosts).toBeGreaterThan(0);
+    expect(swampHw.cobwebs).toBeGreaterThan(0);
+    expect(swampHw.gravestones).toBeGreaterThan(0);
+    expect(swampHw.lightEmitters).toBeGreaterThan(0);
+    deco.update(7.1, 1.0, 1.2);
+
+    // Turning season off cleanly clears everything
+    deco.syncFromWorld(swampWorld, 'none', true, 'misty_swamp');
+    expect(deco.getCounts().bulbs).toBe(0);
+    expect(deco.getCounts().pumpkins).toBe(0);
+    expect(deco.getLightEmitters().length).toBe(0);
+
+    deco.dispose();
+    catalog.dispose();
+    mat.dispose();
+  });
+
+  it('triggers flying Santa sleigh / Halloween witch sky set-pieces and dresses villagers in seasonal hats', () => {
+    const catalog = new VoxelPrefabCatalog();
+    const mat = new THREE.MeshStandardMaterial();
+    const sky = new SeasonalSkyAndLifeSystem(catalog, mat);
+    const villagers = new VillagerSystem(catalog, mat);
+    const world = createIslandForBiome('tropical_atoll', 42);
+
+    let sleighEvents = 0;
+    let spookyEvents = 0;
+    sky.onSleighFlyby = () => {
+      sleighEvents++;
+    };
+    sky.onSpookyFlyby = () => {
+      spookyEvents++;
+    };
+
+    sky.syncFromWorld(world, 'christmas', true);
+    for (let i = 0; i < 80; i++) sky.update(0.1, i * 0.1, 0.9);
+    expect(sleighEvents).toBeGreaterThanOrEqual(1);
+
+    sky.syncFromWorld(world, 'halloween', true);
+    for (let i = 0; i < 80; i++) sky.update(0.1, i * 0.1, 0.9);
+    expect(spookyEvents).toBeGreaterThanOrEqual(1);
+
+    villagers.hydrateFromWorld(world, undefined, true);
+    villagers.setActiveSeason('christmas');
+    expect(villagers.getActiveSeason()).toBe('christmas');
+    villagers.update(0.1, 1.0, world, 0.65);
+
+    villagers.setActiveSeason('halloween');
+    expect(villagers.getActiveSeason()).toBe('halloween');
+    villagers.update(0.1, 2.0, world, 0.65);
+
+    villagers.setActiveSeason('none');
+    expect(villagers.getActiveSeason()).toBe('none');
+
+    sky.dispose();
+    villagers.dispose();
+    catalog.dispose();
+    mat.dispose();
   });
 });
