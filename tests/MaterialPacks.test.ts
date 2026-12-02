@@ -16,6 +16,7 @@ import { SEA_LEVEL_STEPS, SurfaceMaterial } from '../src/core/world/types';
 import { VoxelPrefabCatalog } from '../src/render/prefabs/VoxelPrefabBuilder';
 import { ATLAS_COLS, ATLAS_ROWS } from '../src/render/textures/PixelAtlasGenerator';
 import { IslandSaveStore } from '../src/storage/IslandSaveStore';
+import { renderMaterialPackIcon } from '../src/ui/MaterialPackIcons';
 
 function createFlatDryWorld(): ChunkedWorld {
   const world = new ChunkedWorld(64);
@@ -185,5 +186,17 @@ describe('Material Packs Catalog, Entitlements & Rendering', () => {
     }
     expect(uvDiffCount).toBeGreaterThan(0);
     catalog.dispose();
+  });
+
+  it('renders distinct pixel-art SVG icons for all 9 building material packs', () => {
+    const uniqueSvgs = new Set<string>();
+    for (const pack of MATERIAL_PACKS) {
+      const svg = renderMaterialPackIcon(pack.id);
+      expect(svg).toContain('<svg');
+      expect(svg).toContain('viewBox="0 0 24 24"');
+      expect(svg).toContain('<rect');
+      uniqueSvgs.add(svg);
+    }
+    expect(uniqueSvgs.size).toBe(MATERIAL_PACKS.length);
   });
 });

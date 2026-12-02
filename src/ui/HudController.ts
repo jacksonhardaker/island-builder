@@ -25,6 +25,7 @@ import { GraphicsQuality } from '../render/SceneManager';
 import { SavedIslandRecord } from '../storage/IslandSaveStore';
 import { renderBiomeIcon } from './BiomeIcons';
 import { GameIconName, renderGameIcon } from './GameIcons';
+import { renderMaterialPackIcon } from './MaterialPackIcons';
 import { renderWeatherIcon } from './WeatherIcons';
 
 export type DockCategory = 'sculpt' | 'paint' | 'flora' | 'buildings';
@@ -1065,7 +1066,6 @@ export class HudController {
     this.materialPackStrip.innerHTML = MATERIAL_PACKS.map((pack) => {
       const unlocked = this.packEntitlements.isPackUnlocked(pack.id);
       const isActive = unlocked && this.activeMaterialPackId === pack.id;
-      const [cWall, cTrim, cRoof] = pack.swatchColors;
       const tip = unlocked ? `${pack.name}: ${pack.tagline}` : this.packEntitlements.getLockReason(pack.id);
       return `
         <button
@@ -1076,10 +1076,8 @@ export class HudController {
           aria-checked="${isActive ? 'true' : 'false'}"
           title="${tip}"
         >
-          <span class="pack-swatch" aria-hidden="true">
-            <span style="background:${cWall}"></span>
-            <span style="background:${cTrim}"></span>
-            <span style="background:${cRoof}"></span>
+          <span class="pack-icon-frame" aria-hidden="true">
+            ${renderMaterialPackIcon(pack.id)}
           </span>
           <span class="pack-label">${pack.shortName}</span>
           ${unlocked ? '' : `<span class="pack-lock">${renderGameIcon('padlock', 'gi-icon gi-lock')}</span>`}
@@ -1105,12 +1103,9 @@ export class HudController {
   }
 
   public showMaterialPackToast(pack: MaterialPackSpec): void {
-    const [cWall, cTrim, cRoof] = pack.swatchColors;
     this.toastEl.innerHTML = `
-      <span class="toast-pack-swatch" aria-hidden="true">
-        <span style="background:${cWall}"></span>
-        <span style="background:${cTrim}"></span>
-        <span style="background:${cRoof}"></span>
+      <span class="toast-pack-icon-frame" aria-hidden="true">
+        ${renderMaterialPackIcon(pack.id)}
       </span>
       <div>
         <div class="toast-heading">Material Pack Unlocked: ${pack.name}!</div>
