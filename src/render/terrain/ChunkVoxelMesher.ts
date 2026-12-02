@@ -26,10 +26,14 @@ function selectTopTile(
   wN: number, hN: number,
   wS: number, hS: number,
   wW: number, hW: number,
-  wE: number, hE: number
+  wE: number, hE: number,
+  biomeId?: IslandBiomeId
 ): AtlasTile {
   switch (mat) {
     case SurfaceMaterial.Sand: {
+      if (biomeId === 'alpine_snowcap') {
+        return h <= SEA_LEVEL_STEPS ? AtlasTile.CliffTop : AtlasTile.WhitewashWall;
+      }
       if (h <= SEA_LEVEL_STEPS + 1) {
         const nearWater =
           h < SEA_LEVEL_STEPS || wN > hN || wS > hS || wW > hW || wE > hE;
@@ -38,8 +42,12 @@ function selectTopTile(
       return AtlasTile.SandTop;
     }
     case SurfaceMaterial.Grass:
+      if (biomeId === 'alpine_snowcap') return AtlasTile.WhitewashWall;
+      if (biomeId === 'autumn_maple') return AtlasTile.SandTop;
       return AtlasTile.GrassTop;
     case SurfaceMaterial.LushMeadow:
+      if (biomeId === 'alpine_snowcap') return AtlasTile.WhitewashWall;
+      if (biomeId === 'autumn_maple') return AtlasTile.SandTop;
       return AtlasTile.MeadowTop;
     case SurfaceMaterial.Soil:
       return AtlasTile.SoilSide;
@@ -52,15 +60,23 @@ function selectTopTile(
     case SurfaceMaterial.PondBed:
       return AtlasTile.PondBed;
     default:
-      return AtlasTile.GrassTop;
+      return biomeId === 'alpine_snowcap' ? AtlasTile.WhitewashWall : AtlasTile.GrassTop;
   }
 }
 
-function selectSideTile(mat: SurfaceMaterial, depthFromTopSteps: number, totalExposedSteps: number): AtlasTile {
+function selectSideTile(
+  mat: SurfaceMaterial,
+  depthFromTopSteps: number,
+  totalExposedSteps: number,
+  biomeId?: IslandBiomeId
+): AtlasTile {
   if (mat === SurfaceMaterial.CliffStone || (totalExposedSteps >= 12 && depthFromTopSteps >= 5)) {
     return AtlasTile.CliffSide;
   }
   if (mat === SurfaceMaterial.Sand) {
+    if (biomeId === 'alpine_snowcap') {
+      return depthFromTopSteps === 0 ? AtlasTile.WhitewashWall : AtlasTile.CliffSide;
+    }
     return depthFromTopSteps >= 8 ? AtlasTile.CliffSide : AtlasTile.WetSandTop;
   }
   if (mat === SurfaceMaterial.PondBed) {
@@ -73,6 +89,14 @@ function selectSideTile(mat: SurfaceMaterial, depthFromTopSteps: number, totalEx
     return AtlasTile.WoodDeck;
   }
   if (mat === SurfaceMaterial.Grass || mat === SurfaceMaterial.LushMeadow) {
+    if (biomeId === 'alpine_snowcap') {
+      return depthFromTopSteps === 0 ? AtlasTile.WhitewashWall : AtlasTile.CliffSide;
+    }
+    if (biomeId === 'autumn_maple') {
+      if (depthFromTopSteps === 0) return AtlasTile.SandTop;
+      if (depthFromTopSteps <= 6) return AtlasTile.SoilSide;
+      return AtlasTile.CliffSide;
+    }
     if (depthFromTopSteps === 0) return AtlasTile.GrassSide;
     if (depthFromTopSteps <= 6) return AtlasTile.SoilSide;
     return AtlasTile.CliffSide;
@@ -185,7 +209,7 @@ export function buildChunkTerrainGeometry(
       const wW = padWaters[pIdx - 1];
       const wE = padWaters[pIdx + 1];
 
-      const topTile = selectTopTile(h, mat, wN, hN, wS, hS, wW, hW, wE, hE);
+      const topTile = selectTopTile(h, mat, wN, hN, wS, hS, wW, hW, wE, hE, biomeId);
       cellTopTile[idx] = topTile;
 
       const aoNW = computeCornerAO(h, hW, hN, hNW);
@@ -390,7 +414,7 @@ export function buildChunkTerrainGeometry(
         }
         const x0 = (baseWx + lx) * BLOCK_WORLD_SIZE;
         const x1 = (baseWx + lx + span) * BLOCK_WORLD_SIZE;
-        emitSideColumnSpan(b, x0, z1, x1, z1, 0, 0, 1, h, hS, mat, dx * 0.25, (dx + span) * 0.25);
+        emitSideColumnSpan(b, x0, z1, x1, z1, 0, 0, 1, h, hS, mat, dx * 0.25, (dx + span) * 0.25, biomeId, tintFor);
         dx += span;
       }
     }
@@ -426,7 +450,7 @@ export function buildChunkTerrainGeometry(
         const x1 = (baseWx + lx + span) * BLOCK_WORLD_SIZE;
         const uStart = (4 - (dx + span)) * 0.25;
         const uEnd = (4 - dx) * 0.25;
-        emitSideColumnSpan(b, x1, z0, x0, z0, 0, 0, -1, h, hN, mat, uStart, uEnd);
+        emitSideColumnSpan(b, x1, z0, x0, z0, 0, 0, -1, h, hN, mat, uStart, uEnd, biomeId, tintFor);
         dx += span;
       }
     }
@@ -468,7 +492,7 @@ export function buildChunkTerrainGeometry(
         const z1 = (baseWz + lz + span) * BLOCK_WORLD_SIZE;
         const uStart = (4 - (dz + span)) * 0.25;
         const uEnd = (4 - dz) * 0.25;
-        emitSideColumnSpan(b, x1, z1, x1, z0, 1, 0, 0, h, hE, mat, uStart, uEnd);
+        emitSideColumnSpan(b, x1, z1, x1, z0, 1, 0, 0, h, hE, mat, uStart, uEnd, biomeId, tintFor);
         dz += span;
       }
     }
@@ -502,7 +526,7 @@ export function buildChunkTerrainGeometry(
         }
         const z0 = (baseWz + lz) * BLOCK_WORLD_SIZE;
         const z1 = (baseWz + lz + span) * BLOCK_WORLD_SIZE;
-        emitSideColumnSpan(b, x0, z0, x0, z1, -1, 0, 0, h, hW, mat, dz * 0.25, (dz + span) * 0.25);
+        emitSideColumnSpan(b, x0, z0, x0, z1, -1, 0, 0, h, hW, mat, dz * 0.25, (dz + span) * 0.25, biomeId, tintFor);
         dz += span;
       }
     }
@@ -536,7 +560,9 @@ function emitSideColumnSpan(
   bottomStep: number,
   mat: SurfaceMaterial,
   uLeft: number,
-  uRight: number
+  uRight: number,
+  biomeId: IslandBiomeId | undefined,
+  tintFor: (m: SurfaceMaterial) => [number, number, number]
 ): void {
   const totalExposed = topStep - bottomStep;
   let curTop = topStep;
@@ -548,9 +574,17 @@ function emitSideColumnSpan(
     const spanSteps = Math.min(maxBand, curTop - bottomStep);
     const curBottom = curTop - spanSteps;
 
-    const tile = selectSideTile(mat, depthFromTop, totalExposed);
+    const tile = selectSideTile(mat, depthFromTop, totalExposed, biomeId);
     const vFracBottom = spanSteps / 8.0;
     const uv = getAtlasTileUV(tile, 0.0, vFracBottom, uLeft, uRight);
+
+    const sideMat =
+      tile === AtlasTile.CliffSide
+        ? SurfaceMaterial.CliffStone
+        : tile === AtlasTile.SoilSide
+          ? SurfaceMaterial.Soil
+          : mat;
+    const [tr, tg, tb] = tintFor(sideMat);
 
     const y1 = stepsToWorldY(curTop);
     const y0 = stepsToWorldY(curBottom);
@@ -563,10 +597,10 @@ function emitSideColumnSpan(
     b.normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
     b.uvs.push(uv.u0, uv.v0, uv.u0, uv.v1, uv.u1, uv.v1, uv.u1, uv.v0);
     b.colors.push(
-      topShade, topShade, topShade,
-      bottomShade, bottomShade, bottomShade,
-      bottomShade, bottomShade, bottomShade,
-      topShade, topShade, topShade
+      topShade * tr, topShade * tg, topShade * tb,
+      bottomShade * tr, bottomShade * tg, bottomShade * tb,
+      bottomShade * tr, bottomShade * tg, bottomShade * tb,
+      topShade * tr, topShade * tg, topShade * tb
     );
     b.indices.push(vIdx, vIdx + 1, vIdx + 2, vIdx, vIdx + 2, vIdx + 3);
     curTop = curBottom;

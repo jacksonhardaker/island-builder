@@ -23,6 +23,7 @@ import {
 import { BuildSubCategory, PREFAB_CATALOG, PrefabMetadata } from '../render/prefabs/PrefabCatalog';
 import { GraphicsQuality } from '../render/SceneManager';
 import { SavedIslandRecord } from '../storage/IslandSaveStore';
+import { renderBiomeIcon } from './BiomeIcons';
 import { GameIconName, renderGameIcon } from './GameIcons';
 import { renderWeatherIcon } from './WeatherIcons';
 
@@ -368,26 +369,21 @@ export class HudController {
           </div>
           <p class="modal-sub">Pick a biome to shape your new island's terrain, palette, flora, and dynamic weather:</p>
           <div class="biome-grid" id="biome-grid">
-            ${BIOME_CATALOG.map((b) => {
-              const [c1, c2, c3] = b.swatchColors;
-              return `
+            ${BIOME_CATALOG.map((b) => `
                 <button
                   type="button"
                   class="biome-card ${b.id === this.selectedNewBiomeId ? 'active' : ''}"
                   data-biome="${b.id}"
                 >
-                  <span class="biome-swatch" aria-hidden="true">
-                    <span style="background:${c1}"></span>
-                    <span style="background:${c2}"></span>
-                    <span style="background:${c3}"></span>
+                  <span class="biome-icon-frame" aria-hidden="true">
+                    ${renderBiomeIcon(b.id)}
                   </span>
                   <span class="biome-card-body">
                     <span class="biome-card-title">${b.name}</span>
                     <span class="biome-card-desc">${b.tagline}</span>
                   </span>
                 </button>
-              `;
-            }).join('')}
+              `).join('')}
           </div>
           <div class="biome-name-row">
             <label for="biome-island-name">Island Name</label>

@@ -15,7 +15,9 @@ import { VillagerSystem } from '../src/render/life/VillagerSystem';
 import { VoxelPrefabCatalog } from '../src/render/prefabs/VoxelPrefabBuilder';
 import { SeasonalDecorationSystem } from '../src/render/seasons/SeasonalDecorationSystem';
 import { SeasonalSkyAndLifeSystem } from '../src/render/seasons/SeasonalSkyAndLifeSystem';
+import { buildChunkTerrainGeometry } from '../src/render/terrain/ChunkVoxelMesher';
 import { IslandSaveStore } from '../src/storage/IslandSaveStore';
+import { renderBiomeIcon } from '../src/ui/BiomeIcons';
 
 describe('Island Biomes, Dynamic Weather & Epic Seasonal Spectacles', () => {
   it('defines 7 distinct biomes including Misty Bayou and generates valid islands for each', () => {
@@ -172,5 +174,44 @@ describe('Island Biomes, Dynamic Weather & Epic Seasonal Spectacles', () => {
     villagers.dispose();
     catalog.dispose();
     mat.dispose();
+  });
+
+  it('renders custom pixel-art SVG icons for all biomes and uses snow tiles on Alpine Snowcap terrain', () => {
+    const rendered = new Set<string>();
+    for (const biome of BIOME_CATALOG) {
+      const svg = renderBiomeIcon(biome.id);
+      expect(svg).toContain('<svg');
+      expect(svg).toContain('viewBox="0 0 24 24"');
+      expect(svg).toContain('<rect');
+      rendered.add(svg);
+    }
+    expect(rendered.size).toBe(BIOME_CATALOG.length);
+
+    const alpineWorld = createIslandForBiome('alpine_snowcap', 42);
+    const centerChunk = alpineWorld.getChunk(0, 0);
+    expect(centerChunk).toBeDefined();
+
+    const alpineGeo = buildChunkTerrainGeometry(alpineWorld, centerChunk!, 'alpine_snowcap');
+    const tropicalGeo = buildChunkTerrainGeometry(alpineWorld, centerChunk!, 'tropical_atoll');
+
+    const alpineUv = alpineGeo.getAttribute('uv');
+    const tropicalUv = tropicalGeo.getAttribute('uv');
+    expect(alpineUv.count).toBeGreaterThan(0);
+
+    // Alpine Snowcap swaps MeadowTop/GrassTop/GrassSide for WhitewashWall snow tiles, so UVs must differ
+    let diffUvCount = 0;
+    const minCount = Math.min(alpineUv.count, tropicalUv.count);
+    for (let i = 0; i < minCount; i++) {
+      if (
+        Math.abs(alpineUv.getX(i) - tropicalUv.getX(i)) > 0.01 ||
+        Math.abs(alpineUv.getY(i) - tropicalUv.getY(i)) > 0.01
+      ) {
+        diffUvCount++;
+      }
+    }
+    expect(diffUvCount).toBeGreaterThan(20);
+
+    alpineGeo.dispose();
+    tropicalGeo.dispose();
   });
 });
