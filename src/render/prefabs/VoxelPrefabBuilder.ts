@@ -691,39 +691,113 @@ export class VoxelPrefabCatalog {
     this.geometries.set(
       'villager_head',
       buildCompositeBoxGeometry([
-        // Pivots at base of neck (0, 0, 0); front face plane sits at z = +0.031
-        { x: 0, y: -0.003, z: 0, w: 0.026, h: 0.02, d: 0.026, tileTop: AtlasTile.VillagerSkin, shade: 0.92 },
-        { x: 0, y: 0.015, z: 0, w: 0.058, h: 0.056, d: 0.058, tileTop: AtlasTile.VillagerSkin, shade: 1.0 },
-        { x: 0, y: 0.023, z: 0, w: 0.064, h: 0.038, d: 0.062, tileTop: AtlasTile.VillagerSkin, shade: 0.99 },
+        // Sculpted, less-blocky rounded head (pivots at neck base 0,0,0; front face plane at z = +0.025)
+        // Neutral VillagerCloth base so instanceColor tints cleanly across all skin tones!
+        // Neck
+        { x: 0, y: -0.003, z: 0, w: 0.022, h: 0.018, d: 0.022, tileTop: AtlasTile.VillagerCloth, shade: 0.9 },
+        // Soft tapered jaw & chin
+        { x: 0, y: 0.013, z: 0.001, w: 0.042, h: 0.012, d: 0.044, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
+        // Core face volume
+        { x: 0, y: 0.02, z: 0, w: 0.05, h: 0.04, d: 0.05, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
+        // Rounded cheek/temple swell (softens box silhouette)
+        { x: 0, y: 0.025, z: 0, w: 0.054, h: 0.028, d: 0.046, tileTop: AtlasTile.VillagerCloth, shade: 0.99 },
+        // Rounded crown cap
+        { x: 0, y: 0.056, z: -0.001, w: 0.044, h: 0.009, d: 0.044, tileTop: AtlasTile.VillagerCloth, shade: 0.98 },
+        // Subtle 3D voxel nose
+        { x: 0, y: 0.032, z: 0.0265, w: 0.007, h: 0.007, d: 0.006, tileTop: AtlasTile.VillagerCloth, shade: 0.93 },
+        // Subtle left & right ears
+        { x: -0.0275, y: 0.032, z: -0.001, w: 0.006, h: 0.012, d: 0.01, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
+        { x: 0.0275, y: 0.032, z: -0.001, w: 0.006, h: 0.012, d: 0.01, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
       ])
     );
 
     this.geometries.set(
       'villager_hair',
       buildCompositeBoxGeometry([
-        // Neutral light-base hair cap so instanceColor tints cleanly into brown, auburn, blonde, or elderly silver-white!
-        { x: 0, y: 0.062, z: -0.003, w: 0.066, h: 0.022, d: 0.066, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
-        { x: 0, y: 0.038, z: -0.025, w: 0.064, h: 0.034, d: 0.019, tileTop: AtlasTile.VillagerCloth, shade: 0.93 },
+        // Neutral light-base short hair with rounded crown & textured forehead bangs
+        { x: 0, y: 0.056, z: -0.002, w: 0.054, h: 0.014, d: 0.054, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
+        { x: 0, y: 0.068, z: -0.003, w: 0.044, h: 0.006, d: 0.044, tileTop: AtlasTile.VillagerCloth, shade: 1.02 },
+        { x: 0, y: 0.032, z: -0.022, w: 0.052, h: 0.028, d: 0.014, tileTop: AtlasTile.VillagerCloth, shade: 0.93 },
+        { x: -0.026, y: 0.042, z: -0.004, w: 0.007, h: 0.018, d: 0.026, tileTop: AtlasTile.VillagerCloth, shade: 0.95 },
+        { x: 0.026, y: 0.042, z: -0.004, w: 0.007, h: 0.018, d: 0.026, tileTop: AtlasTile.VillagerCloth, shade: 0.95 },
+        // Soft asymmetric bangs so hairline isn't a hard straight cutoff
+        { x: -0.01, y: 0.051, z: 0.023, w: 0.024, h: 0.009, d: 0.009, tileTop: AtlasTile.VillagerCloth, shade: 0.97 },
+        { x: 0.014, y: 0.053, z: 0.023, w: 0.018, h: 0.007, d: 0.008, tileTop: AtlasTile.VillagerCloth, shade: 0.99 },
       ])
     );
 
     this.geometries.set(
       'villager_hair_long',
       buildCompositeBoxGeometry([
-        // Longer shoulder-framing hair with soft back cascade for female residents
-        { x: 0, y: 0.062, z: -0.004, w: 0.068, h: 0.024, d: 0.068, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
-        { x: 0, y: 0.012, z: -0.027, w: 0.068, h: 0.064, d: 0.022, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
-        { x: -0.032, y: 0.02, z: 0.004, w: 0.014, h: 0.048, d: 0.034, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
-        { x: 0.032, y: 0.02, z: 0.004, w: 0.014, h: 0.048, d: 0.034, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
+        // Longer shoulder-framing hair with soft back cascade & side-parted fringe for female residents
+        { x: 0, y: 0.056, z: -0.003, w: 0.056, h: 0.015, d: 0.056, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
+        { x: 0, y: 0.069, z: -0.003, w: 0.046, h: 0.006, d: 0.046, tileTop: AtlasTile.VillagerCloth, shade: 1.02 },
+        { x: 0, y: 0.012, z: -0.023, w: 0.056, h: 0.052, d: 0.017, tileTop: AtlasTile.VillagerCloth, shade: 0.94 },
+        { x: 0, y: 0.004, z: -0.022, w: 0.046, h: 0.012, d: 0.014, tileTop: AtlasTile.VillagerCloth, shade: 0.91 },
+        { x: -0.027, y: 0.02, z: 0.003, w: 0.011, h: 0.042, d: 0.026, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
+        { x: 0.027, y: 0.02, z: 0.003, w: 0.011, h: 0.042, d: 0.026, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
+        // Soft parted bangs
+        { x: -0.012, y: 0.051, z: 0.023, w: 0.022, h: 0.009, d: 0.009, tileTop: AtlasTile.VillagerCloth, shade: 0.98 },
+        { x: 0.014, y: 0.052, z: 0.023, w: 0.018, h: 0.008, d: 0.008, tileTop: AtlasTile.VillagerCloth, shade: 0.99 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_hair_tuft',
+      buildCompositeBoxGeometry([
+        // Cute little curl tuft on top of baby/toddler heads
+        { x: 0, y: 0.062, z: 0.004, w: 0.014, h: 0.01, d: 0.012, tileTop: AtlasTile.VillagerCloth, shade: 1.02 },
+        { x: 0.005, y: 0.069, z: 0.006, w: 0.009, h: 0.007, d: 0.009, tileTop: AtlasTile.VillagerCloth, shade: 1.05 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_beard',
+      buildCompositeBoxGeometry([
+        // Soft mustache & chin beard for elderly males and bearded adult males (tinted to hairColorHex)
+        { x: 0, y: 0.025, z: 0.026, w: 0.024, h: 0.006, d: 0.006, tileTop: AtlasTile.VillagerCloth, shade: 0.98 },
+        { x: 0, y: 0.012, z: 0.023, w: 0.028, h: 0.014, d: 0.01, tileTop: AtlasTile.VillagerCloth, shade: 0.93 },
+        { x: 0, y: 0.007, z: 0.022, w: 0.018, h: 0.006, d: 0.008, tileTop: AtlasTile.VillagerCloth, shade: 0.9 },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_glasses',
+      buildCompositeBoxGeometry([
+        // Delicate warm-bronze spectacles for elders
+        { x: 0, y: 0.042, z: 0.0275, w: 0.008, h: 0.0024, d: 0.0028, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+        // Left rim
+        { x: -0.0115, y: 0.0462, z: 0.0275, w: 0.015, h: 0.0022, d: 0.0028, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+        { x: -0.0115, y: 0.0365, z: 0.0275, w: 0.015, h: 0.0022, d: 0.0028, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+        { x: -0.0185, y: 0.037, z: 0.0275, w: 0.0022, h: 0.0108, d: 0.0028, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+        { x: -0.0045, y: 0.037, z: 0.0275, w: 0.0022, h: 0.0108, d: 0.0028, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+        // Right rim
+        { x: 0.0115, y: 0.0462, z: 0.0275, w: 0.015, h: 0.0022, d: 0.0028, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+        { x: 0.0115, y: 0.0365, z: 0.0275, w: 0.015, h: 0.0022, d: 0.0028, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+        { x: 0.0185, y: 0.037, z: 0.0275, w: 0.0022, h: 0.0108, d: 0.0028, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+        { x: 0.0045, y: 0.037, z: 0.0275, w: 0.0022, h: 0.0108, d: 0.0028, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+        // Temple arms
+        { x: -0.026, y: 0.042, z: 0.012, w: 0.0022, h: 0.0024, d: 0.027, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+        { x: 0.026, y: 0.042, z: 0.012, w: 0.0022, h: 0.0024, d: 0.027, tileTop: AtlasTile.SailCanvas, tint: [0.42, 0.34, 0.24] },
+      ])
+    );
+
+    this.geometries.set(
+      'villager_pacifier',
+      buildCompositeBoxGeometry([
+        // Cute pastel pacifier for babies
+        { x: 0, y: 0.02, z: 0.0272, w: 0.014, h: 0.009, d: 0.004, tileTop: AtlasTile.SailCanvas, tint: [0.96, 0.84, 0.42] },
+        { x: 0, y: 0.0215, z: 0.0302, w: 0.007, h: 0.006, d: 0.005, tileTop: AtlasTile.SailCanvas, tint: [1.0, 0.96, 0.88] },
       ])
     );
 
     this.geometries.set(
       'villager_belly',
       buildCompositeBoxGeometry([
-        // Gentle rounded maternity bump attached to front of chest (+Z), tinted to match her tunic!
-        { x: 0, y: 0.006, z: 0.028, w: 0.048, h: 0.042, d: 0.032, tileTop: AtlasTile.VillagerCloth, shade: 0.99 },
-        { x: 0, y: 0.012, z: 0.038, w: 0.036, h: 0.03, d: 0.018, tileTop: AtlasTile.VillagerCloth, shade: 1.02 },
+        // Prominent 3-tier rounded maternity bump anchored at front of lower torso (+Z), tinted to match her tunic!
+        { x: 0, y: 0.0, z: 0.014, w: 0.062, h: 0.054, d: 0.034, tileTop: AtlasTile.VillagerCloth, shade: 0.97 },
+        { x: 0, y: 0.002, z: 0.03, w: 0.054, h: 0.048, d: 0.03, tileTop: AtlasTile.VillagerCloth, shade: 1.01 },
+        { x: 0, y: 0.003, z: 0.043, w: 0.038, h: 0.034, d: 0.018, tileTop: AtlasTile.VillagerCloth, shade: 1.04 },
       ])
     );
 
@@ -759,9 +833,9 @@ export class VoxelPrefabCatalog {
     this.geometries.set(
       'villager_shin',
       buildCompositeBoxGeometry([
-        // Knee joint overlap cap + slender calf down to ankle at y = -0.052
-        { x: 0, y: -0.026, z: 0, w: 0.02, h: 0.032, d: 0.021, tileTop: AtlasTile.VillagerSkin, shade: 0.96 },
-        { x: 0, y: -0.052, z: 0, w: 0.017, h: 0.028, d: 0.018, tileTop: AtlasTile.VillagerSkin, shade: 0.93 },
+        // Knee joint overlap cap + slender calf down to ankle at y = -0.052 (tinted to skinToneHex)
+        { x: 0, y: -0.026, z: 0, w: 0.02, h: 0.032, d: 0.021, tileTop: AtlasTile.VillagerCloth, shade: 0.96 },
+        { x: 0, y: -0.052, z: 0, w: 0.017, h: 0.028, d: 0.018, tileTop: AtlasTile.VillagerCloth, shade: 0.93 },
       ])
     );
 
@@ -792,8 +866,8 @@ export class VoxelPrefabCatalog {
     this.geometries.set(
       'villager_hand',
       buildCompositeBoxGeometry([
-        // Pivots at wrist (0, 0, 0)
-        { x: 0, y: -0.019, z: 0.002, w: 0.016, h: 0.021, d: 0.019, tileTop: AtlasTile.VillagerSkin, shade: 1.0 },
+        // Pivots at wrist (0, 0, 0), tinted to skinToneHex
+        { x: 0, y: -0.019, z: 0.002, w: 0.016, h: 0.021, d: 0.019, tileTop: AtlasTile.VillagerCloth, shade: 1.0 },
       ])
     );
   }
@@ -801,18 +875,18 @@ export class VoxelPrefabCatalog {
   private registerSeasonalAndCostumeMeshes(): void {
     const W = AtlasTile.SailCanvas;
 
-    // --- VILLAGER SEASONAL HATS (parented to headMat; head top is at y ~ 0.072..0.084) ---
+    // --- VILLAGER SEASONAL HATS (parented to headMat; sculpted head crown sits at y ~ 0.065) ---
     this.geometries.set(
       'villager_hat_santa',
       buildCompositeBoxGeometry([
         // Fluffy snow-white fur brim
-        { x: 0, y: 0.068, z: -0.002, w: 0.074, h: 0.018, d: 0.074, tileTop: W, tint: [1.02, 1.02, 1.04] },
+        { x: 0, y: 0.06, z: -0.002, w: 0.064, h: 0.016, d: 0.064, tileTop: W, tint: [1.02, 1.02, 1.04] },
         // Crimson tapered Santa cap tilting jauntily to the side & back
-        { x: 0.004, y: 0.085, z: -0.004, w: 0.056, h: 0.024, d: 0.056, tileTop: W, tint: [0.92, 0.16, 0.2] },
-        { x: 0.014, y: 0.106, z: -0.01, w: 0.038, h: 0.022, d: 0.038, tileTop: W, tint: [0.95, 0.18, 0.22] },
-        { x: 0.026, y: 0.118, z: -0.018, w: 0.024, h: 0.018, d: 0.024, tileTop: W, tint: [0.88, 0.14, 0.18] },
+        { x: 0.004, y: 0.075, z: -0.004, w: 0.048, h: 0.022, d: 0.048, tileTop: W, tint: [0.92, 0.16, 0.2] },
+        { x: 0.013, y: 0.094, z: -0.009, w: 0.034, h: 0.02, d: 0.034, tileTop: W, tint: [0.95, 0.18, 0.22] },
+        { x: 0.023, y: 0.105, z: -0.016, w: 0.022, h: 0.016, d: 0.022, tileTop: W, tint: [0.88, 0.14, 0.18] },
         // Fluffy white pom-pom
-        { x: 0.038, y: 0.112, z: -0.024, w: 0.024, h: 0.024, d: 0.024, tileTop: W, tint: [1.05, 1.05, 1.06] },
+        { x: 0.033, y: 0.1, z: -0.022, w: 0.021, h: 0.021, d: 0.021, tileTop: W, tint: [1.05, 1.05, 1.06] },
       ])
     );
 
@@ -820,13 +894,13 @@ export class VoxelPrefabCatalog {
       'villager_hat_witch',
       buildCompositeBoxGeometry([
         // Wide dark midnight brim
-        { x: 0, y: 0.07, z: -0.002, w: 0.112, h: 0.01, d: 0.112, tileTop: W, tint: [0.16, 0.13, 0.24] },
+        { x: 0, y: 0.062, z: -0.002, w: 0.098, h: 0.009, d: 0.098, tileTop: W, tint: [0.16, 0.13, 0.24] },
         // Orange/gold harvest hatband
-        { x: 0, y: 0.079, z: -0.002, w: 0.062, h: 0.014, d: 0.062, tileTop: W, tint: [0.98, 0.52, 0.12] },
+        { x: 0, y: 0.07, z: -0.002, w: 0.054, h: 0.013, d: 0.054, tileTop: W, tint: [0.98, 0.52, 0.12] },
         // Crooked pointed witch cone
-        { x: -0.004, y: 0.092, z: -0.005, w: 0.048, h: 0.028, d: 0.048, tileTop: W, tint: [0.18, 0.14, 0.28] },
-        { x: -0.012, y: 0.118, z: -0.012, w: 0.032, h: 0.028, d: 0.032, tileTop: W, tint: [0.2, 0.15, 0.32] },
-        { x: -0.022, y: 0.142, z: -0.02, w: 0.018, h: 0.022, d: 0.018, tileTop: W, tint: [0.15, 0.11, 0.24] },
+        { x: -0.004, y: 0.082, z: -0.005, w: 0.042, h: 0.026, d: 0.042, tileTop: W, tint: [0.18, 0.14, 0.28] },
+        { x: -0.011, y: 0.106, z: -0.011, w: 0.028, h: 0.026, d: 0.028, tileTop: W, tint: [0.2, 0.15, 0.32] },
+        { x: -0.02, y: 0.128, z: -0.018, w: 0.016, h: 0.02, d: 0.016, tileTop: W, tint: [0.15, 0.11, 0.24] },
       ])
     );
 
@@ -834,9 +908,9 @@ export class VoxelPrefabCatalog {
       'villager_hat_pumpkin',
       buildCompositeBoxGeometry([
         // Cute ribbed pumpkin cap + green stem for trick-or-treating children & toddlers
-        { x: 0, y: 0.068, z: -0.002, w: 0.072, h: 0.032, d: 0.072, tileTop: W, tint: [0.98, 0.46, 0.1] },
-        { x: 0, y: 0.098, z: -0.002, w: 0.052, h: 0.014, d: 0.052, tileTop: W, tint: [1.0, 0.54, 0.14] },
-        { x: 0.004, y: 0.111, z: -0.002, w: 0.014, h: 0.018, d: 0.014, tileTop: AtlasTile.FoliagePine, shade: 1.0 },
+        { x: 0, y: 0.06, z: -0.002, w: 0.062, h: 0.028, d: 0.062, tileTop: W, tint: [0.98, 0.46, 0.1] },
+        { x: 0, y: 0.086, z: -0.002, w: 0.046, h: 0.013, d: 0.046, tileTop: W, tint: [1.0, 0.54, 0.14] },
+        { x: 0.004, y: 0.098, z: -0.002, w: 0.012, h: 0.016, d: 0.012, tileTop: AtlasTile.FoliagePine, shade: 1.0 },
       ])
     );
 

@@ -17,6 +17,7 @@ import {
   PREGNANCY_DURATION_SEC,
   ResidentGender,
   ResidentLifeStage,
+  SKIN_TONE_PALETTE,
   STAGE_MAX_AGE_SEC,
 } from '../../core/life/ResidentTypes';
 import { ChunkedWorld } from '../../core/world/ChunkedWorld';
@@ -51,6 +52,8 @@ interface VillagerAgent {
   targetYaw: number;
   tunicColorHex: string;
   hairColorHex: string;
+  skinToneHex: string;
+  traitHash: number;
   lifeStage: VillagerLifeStage;
   ageSec: number;
   isPregnant: boolean;
@@ -207,42 +210,72 @@ function findCozyWalkPath(
   return out;
 }
 
-function buildPairedCheeksGeometry(): THREE.BufferGeometry {
-  const left = new THREE.BoxGeometry(0.0085, 0.0052, 0.0022);
-  left.translate(-0.0205, 0.0345, 0.0312);
-  const right = new THREE.BoxGeometry(0.0085, 0.0052, 0.0022);
-  right.translate(0.0205, 0.0345, 0.0312);
+function hashResidentId(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
 
-  const lPos = left.attributes.position.array as Float32Array;
-  const rPos = right.attributes.position.array as Float32Array;
-  const lNorm = left.attributes.normal.array as Float32Array;
-  const rNorm = right.attributes.normal.array as Float32Array;
-  const lIdx = left.index!.array;
-  const rIdx = right.index!.array;
+function mergeSimpleBoxes(
+  boxes: ReadonlyArray<{ x: number; y: number; z: number; w: number; h: number; d: number }>
+): THREE.BufferGeometry {
+  const parts = boxes.map((b) => {
+    const g = new THREE.BoxGeometry(b.w, b.h, b.d);
+    g.translate(b.x, b.y, b.z);
+    return g;
+  });
 
-  const pos = new Float32Array(lPos.length + rPos.length);
-  pos.set(lPos, 0);
-  pos.set(rPos, lPos.length);
-
-  const norm = new Float32Array(lNorm.length + rNorm.length);
-  norm.set(lNorm, 0);
-  norm.set(rNorm, lNorm.length);
-
-  const vertOffset = lPos.length / 3;
-  const indices = new Uint16Array(lIdx.length + rIdx.length);
-  indices.set(lIdx, 0);
-  for (let i = 0; i < rIdx.length; i++) {
-    indices[lIdx.length + i] = rIdx[i] + vertOffset;
+  let totalVerts = 0;
+  let totalIdx = 0;
+  for (const p of parts) {
+    totalVerts += p.attributes.position.count;
+    totalIdx += p.index!.count;
   }
 
-  left.dispose();
-  right.dispose();
+  const pos = new Float32Array(totalVerts * 3);
+  const norm = new Float32Array(totalVerts * 3);
+  const indices = new Uint16Array(totalIdx);
+
+  let vOffset = 0;
+  let iOffset = 0;
+  for (const p of parts) {
+    const pPos = p.attributes.position.array as Float32Array;
+    const pNorm = p.attributes.normal.array as Float32Array;
+    const pIdx = p.index!.array;
+    pos.set(pPos, vOffset * 3);
+    norm.set(pNorm, vOffset * 3);
+    for (let k = 0; k < pIdx.length; k++) {
+      indices[iOffset + k] = pIdx[k] + vOffset;
+    }
+    vOffset += p.attributes.position.count;
+    iOffset += pIdx.length;
+    p.dispose();
+  }
 
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
   return merged;
+}
+
+function buildPairedCheeksGeometry(): THREE.BufferGeometry {
+  return mergeSimpleBoxes([
+    { x: -0.0165, y: 0.0315, z: 0.0252, w: 0.0072, h: 0.0044, d: 0.0022 },
+    { x: 0.0165, y: 0.0315, z: 0.0252, w: 0.0072, h: 0.0044, d: 0.0022 },
+  ]);
+}
+
+function buildSmileMouthGeometry(): THREE.BufferGeometry {
+  // 3-voxel gentle smiling arc (centered around 0,0,0)
+  return mergeSimpleBoxes([
+    { x: 0, y: -0.0008, z: 0, w: 0.0072, h: 0.0026, d: 0.0024 },
+    { x: -0.0046, y: 0.0008, z: 0, w: 0.0034, h: 0.0024, d: 0.0024 },
+    { x: 0.0046, y: 0.0008, z: 0, w: 0.0034, h: 0.0024, d: 0.0024 },
+  ]);
 }
 
 function stageMetrics(stage: VillagerLifeStage): {
@@ -253,16 +286,16 @@ function stageMetrics(stage: VillagerLifeStage): {
 } {
   switch (stage) {
     case 'baby':
-      return { bodyScale: 0.44, headScale: 1.32, walkSpeed: 0, phaseRate: 0 };
+      return { bodyScale: 0.44, headScale: 1.12, walkSpeed: 0, phaseRate: 0 };
     case 'toddler':
-      return { bodyScale: 0.56, headScale: 1.24, walkSpeed: 0.34, phaseRate: 7.4 };
+      return { bodyScale: 0.56, headScale: 1.04, walkSpeed: 0.34, phaseRate: 7.4 };
     case 'child':
-      return { bodyScale: 0.72, headScale: 1.14, walkSpeed: 0.9, phaseRate: 12.0 };
+      return { bodyScale: 0.72, headScale: 0.98, walkSpeed: 0.9, phaseRate: 12.0 };
     case 'adult':
-      return { bodyScale: 1.0, headScale: 1.0, walkSpeed: 0.68, phaseRate: 8.8 };
+      return { bodyScale: 1.0, headScale: 0.9, walkSpeed: 0.68, phaseRate: 8.8 };
     case 'elderly':
     case 'dead':
-      return { bodyScale: 0.92, headScale: 1.02, walkSpeed: 0.44, phaseRate: 6.0 };
+      return { bodyScale: 0.92, headScale: 0.92, walkSpeed: 0.44, phaseRate: 6.0 };
   }
 }
 
@@ -277,14 +310,27 @@ export class VillagerSystem {
   private readonly headBatch: THREE.InstancedMesh;
   private readonly hairBatch: THREE.InstancedMesh;
   private readonly femaleHairBatch: THREE.InstancedMesh;
+  private readonly hairTuftBatch: THREE.InstancedMesh;
+  private readonly beardBatch: THREE.InstancedMesh;
+  private readonly glassesBatch: THREE.InstancedMesh;
+  private readonly pacifierBatch: THREE.InstancedMesh;
   private readonly santaHatBatch: THREE.InstancedMesh;
   private readonly witchHatBatch: THREE.InstancedMesh;
   private readonly pumpkinHatBatch: THREE.InstancedMesh;
   private readonly spiritBatch: THREE.InstancedMesh;
 
+  private readonly leftScleraBatch: THREE.InstancedMesh;
+  private readonly rightScleraBatch: THREE.InstancedMesh;
   private readonly leftEyeBatch: THREE.InstancedMesh;
   private readonly rightEyeBatch: THREE.InstancedMesh;
+  private readonly leftCatchlightBatch: THREE.InstancedMesh;
+  private readonly rightCatchlightBatch: THREE.InstancedMesh;
+  private readonly leftBrowBatch: THREE.InstancedMesh;
+  private readonly rightBrowBatch: THREE.InstancedMesh;
+  private readonly leftLashBatch: THREE.InstancedMesh;
+  private readonly rightLashBatch: THREE.InstancedMesh;
   private readonly mouthBatch: THREE.InstancedMesh;
+  private readonly chatMouthBatch: THREE.InstancedMesh;
   private readonly cheeksBatch: THREE.InstancedMesh;
   private readonly caneBatch: THREE.InstancedMesh;
 
@@ -306,12 +352,22 @@ export class VillagerSystem {
 
   private readonly allBatches: THREE.InstancedMesh[];
   private readonly tunicTintedBatches: THREE.InstancedMesh[];
+  private readonly skinTintedBatches: THREE.InstancedMesh[];
+  private readonly hairTintedBatches: THREE.InstancedMesh[];
 
   // Dedicated crisp facial geometries & materials (disposed on teardown)
+  private readonly scleraGeo: THREE.BufferGeometry;
   private readonly eyeGeo: THREE.BufferGeometry;
+  private readonly catchlightGeo: THREE.BufferGeometry;
+  private readonly browGeo: THREE.BufferGeometry;
+  private readonly lashGeo: THREE.BufferGeometry;
   private readonly mouthGeo: THREE.BufferGeometry;
+  private readonly chatMouthGeo: THREE.BufferGeometry;
   private readonly cheeksGeo: THREE.BufferGeometry;
+  private readonly scleraMaterial: THREE.MeshStandardMaterial;
+  private readonly catchlightMaterial: THREE.MeshBasicMaterial;
   private readonly eyeMaterial: THREE.MeshStandardMaterial;
+  private readonly browMaterial: THREE.MeshStandardMaterial;
   private readonly mouthMaterial: THREE.MeshStandardMaterial;
   private readonly cheeksMaterial: THREE.MeshStandardMaterial;
   private readonly spiritMaterial: THREE.MeshBasicMaterial;
@@ -353,22 +409,40 @@ export class VillagerSystem {
       return batch;
     };
 
-    this.eyeGeo = new THREE.BoxGeometry(0.0085, 0.0095, 0.0028);
-    this.mouthGeo = new THREE.BoxGeometry(0.014, 0.0044, 0.0028);
+    this.scleraGeo = new THREE.BoxGeometry(0.0102, 0.0094, 0.0018);
+    this.eyeGeo = new THREE.BoxGeometry(0.0066, 0.0074, 0.0024);
+    this.catchlightGeo = new THREE.BoxGeometry(0.0026, 0.0026, 0.0028);
+    this.browGeo = new THREE.BoxGeometry(0.0104, 0.0025, 0.0024);
+    this.lashGeo = new THREE.BoxGeometry(0.0036, 0.0022, 0.0024);
+    this.mouthGeo = buildSmileMouthGeometry();
+    this.chatMouthGeo = new THREE.BoxGeometry(0.0086, 0.0066, 0.0024);
     this.cheeksGeo = buildPairedCheeksGeometry();
 
-    this.eyeMaterial = new THREE.MeshStandardMaterial({
-      color: '#231916',
-      roughness: 0.72,
+    this.scleraMaterial = new THREE.MeshStandardMaterial({
+      color: '#fbf9f5',
+      roughness: 0.55,
       metalness: 0.0,
     });
-    this.mouthMaterial = new THREE.MeshStandardMaterial({
-      color: '#8e3d35',
+    this.catchlightMaterial = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+    });
+    this.eyeMaterial = new THREE.MeshStandardMaterial({
+      color: '#211815',
+      roughness: 0.45,
+      metalness: 0.0,
+    });
+    this.browMaterial = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
       roughness: 0.85,
       metalness: 0.0,
     });
+    this.mouthMaterial = new THREE.MeshStandardMaterial({
+      color: '#8f3f38',
+      roughness: 0.82,
+      metalness: 0.0,
+    });
     this.cheeksMaterial = new THREE.MeshStandardMaterial({
-      color: '#ec8b85',
+      color: '#ee8d88',
       roughness: 0.92,
       metalness: 0.0,
     });
@@ -393,15 +467,28 @@ export class VillagerSystem {
     this.headBatch = makeBatch('villager_head');
     this.hairBatch = makeBatch('villager_hair');
     this.femaleHairBatch = makeBatch('villager_hair_long');
+    this.hairTuftBatch = makeBatch('villager_hair_tuft');
+    this.beardBatch = makeBatch('villager_beard');
+    this.glassesBatch = makeBatch('villager_glasses');
+    this.pacifierBatch = makeBatch('villager_pacifier');
     this.santaHatBatch = makeBatch('villager_hat_santa');
     this.witchHatBatch = makeBatch('villager_hat_witch');
     this.pumpkinHatBatch = makeBatch('villager_hat_pumpkin');
     this.spiritBatch = makeFaceBatch(catalog.getGeometry('villager_spirit')!, this.spiritMaterial);
     this.caneBatch = makeBatch('villager_cane');
 
+    this.leftScleraBatch = makeFaceBatch(this.scleraGeo, this.scleraMaterial);
+    this.rightScleraBatch = makeFaceBatch(this.scleraGeo, this.scleraMaterial);
     this.leftEyeBatch = makeFaceBatch(this.eyeGeo, this.eyeMaterial);
     this.rightEyeBatch = makeFaceBatch(this.eyeGeo, this.eyeMaterial);
+    this.leftCatchlightBatch = makeFaceBatch(this.catchlightGeo, this.catchlightMaterial);
+    this.rightCatchlightBatch = makeFaceBatch(this.catchlightGeo, this.catchlightMaterial);
+    this.leftBrowBatch = makeFaceBatch(this.browGeo, this.browMaterial);
+    this.rightBrowBatch = makeFaceBatch(this.browGeo, this.browMaterial);
+    this.leftLashBatch = makeFaceBatch(this.lashGeo, this.eyeMaterial);
+    this.rightLashBatch = makeFaceBatch(this.lashGeo, this.eyeMaterial);
     this.mouthBatch = makeFaceBatch(this.mouthGeo, this.mouthMaterial);
+    this.chatMouthBatch = makeFaceBatch(this.chatMouthGeo, this.mouthMaterial);
     this.cheeksBatch = makeFaceBatch(this.cheeksGeo, this.cheeksMaterial);
 
     this.leftThighBatch = makeBatch('villager_thigh');
@@ -427,13 +514,26 @@ export class VillagerSystem {
       this.headBatch,
       this.hairBatch,
       this.femaleHairBatch,
+      this.hairTuftBatch,
+      this.beardBatch,
+      this.glassesBatch,
+      this.pacifierBatch,
       this.santaHatBatch,
       this.witchHatBatch,
       this.pumpkinHatBatch,
       this.spiritBatch,
+      this.leftScleraBatch,
+      this.rightScleraBatch,
       this.leftEyeBatch,
       this.rightEyeBatch,
+      this.leftCatchlightBatch,
+      this.rightCatchlightBatch,
+      this.leftBrowBatch,
+      this.rightBrowBatch,
+      this.leftLashBatch,
+      this.rightLashBatch,
       this.mouthBatch,
+      this.chatMouthBatch,
       this.cheeksBatch,
       this.caneBatch,
       this.leftThighBatch,
@@ -460,6 +560,23 @@ export class VillagerSystem {
       this.rightForearmBatch,
     ];
 
+    this.skinTintedBatches = [
+      this.headBatch,
+      this.leftHandBatch,
+      this.rightHandBatch,
+      this.leftShinBatch,
+      this.rightShinBatch,
+    ];
+
+    this.hairTintedBatches = [
+      this.hairBatch,
+      this.femaleHairBatch,
+      this.hairTuftBatch,
+      this.beardBatch,
+      this.leftBrowBatch,
+      this.rightBrowBatch,
+    ];
+
     this.cachedChestMats = Array.from({ length: MAX_ISLAND_VILLAGERS }, () => new THREE.Matrix4());
     this.posVec.set(0, -25, 0);
     this.quat.identity();
@@ -467,7 +584,7 @@ export class VillagerSystem {
     this.hiddenMatrix.compose(this.posVec, this.quat, this.scaleVec);
 
     this.colorScratch.set('#ffffff');
-    for (const batch of [...this.tunicTintedBatches, this.hairBatch, this.femaleHairBatch]) {
+    for (const batch of [...this.tunicTintedBatches, ...this.skinTintedBatches, ...this.hairTintedBatches]) {
       for (let i = 0; i < MAX_ISLAND_VILLAGERS; i++) {
         batch.setColorAt(i, this.colorScratch);
       }
@@ -532,13 +649,18 @@ export class VillagerSystem {
       for (const batch of this.tunicTintedBatches) {
         batch.setColorAt(i, this.colorScratch);
       }
+      this.colorScratch.set(ag.skinToneHex);
+      for (const batch of this.skinTintedBatches) {
+        batch.setColorAt(i, this.colorScratch);
+      }
       this.colorScratch.set(
         ag.lifeStage === 'elderly' || ag.lifeStage === 'dead' ? ELDERLY_HAIR_HEX : ag.hairColorHex
       );
-      this.hairBatch.setColorAt(i, this.colorScratch);
-      this.femaleHairBatch.setColorAt(i, this.colorScratch);
+      for (const batch of this.hairTintedBatches) {
+        batch.setColorAt(i, this.colorScratch);
+      }
     }
-    for (const batch of [...this.tunicTintedBatches, this.hairBatch, this.femaleHairBatch]) {
+    for (const batch of [...this.tunicTintedBatches, ...this.skinTintedBatches, ...this.hairTintedBatches]) {
       if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
     }
     this.colorsDirty = false;
@@ -580,6 +702,7 @@ export class VillagerSystem {
         prev.ageSec = r.ageSec;
         prev.tunicColorHex = r.tunicColorHex;
         prev.hairColorHex = r.hairColorHex;
+        prev.skinToneHex = r.skinToneHex ?? SKIN_TONE_PALETTE[prev.traitHash % SKIN_TONE_PALETTE.length];
         prev.isPregnant = r.isPregnant;
         prev.pregnancyProgress = r.isPregnant
           ? Math.max(0, Math.min(1, r.pregnancySec / PREGNANCY_DURATION_SEC))
@@ -638,6 +761,8 @@ export class VillagerSystem {
           targetYaw: dwelling.doorYawRad,
           tunicColorHex: r.tunicColorHex,
           hairColorHex: r.hairColorHex,
+          skinToneHex: r.skinToneHex ?? SKIN_TONE_PALETTE[hashResidentId(r.id) % SKIN_TONE_PALETTE.length],
+          traitHash: hashResidentId(r.id),
           lifeStage: r.lifeStage,
           ageSec: r.ageSec,
           isPregnant: r.isPregnant,
@@ -851,41 +976,57 @@ export class VillagerSystem {
     elapsedSeconds: number,
     chattingWithNeighbor: boolean
   ): void {
-    // 1. Natural blinking timer
+    const isBaby = ag.lifeStage === 'baby';
+    const isToddler = ag.lifeStage === 'toddler';
+    const isChild = ag.lifeStage === 'child';
+    const isElderly = ag.lifeStage === 'elderly' || ag.lifeStage === 'dead';
+    const isFemale = ag.gender === 'female';
+
+    // 1. Natural blinking timer (elders have slightly softer, slower eyelids)
     if (ag.blinkDurationSec > 0) {
       ag.blinkDurationSec = Math.max(0, ag.blinkDurationSec - dt);
     } else {
       ag.blinkTimerSec -= dt;
       if (ag.blinkTimerSec <= 0) {
-        ag.blinkDurationSec = ag.lifeStage === 'elderly' ? 0.18 : 0.14;
+        ag.blinkDurationSec = isElderly ? 0.19 : 0.14;
         ag.blinkTimerSec = 2.4 + Math.random() * 3.0;
       }
     }
 
-    let eyeScaleY = 1.0;
+    let eyeScaleY = isElderly ? 0.84 : 1.0;
     if (ag.blinkDurationSec > 0) {
-      const total = ag.lifeStage === 'elderly' ? 0.18 : 0.14;
+      const total = isElderly ? 0.19 : 0.14;
       const phase = Math.sin((ag.blinkDurationSec / total) * Math.PI);
-      eyeScaleY = 1.0 - phase * 0.88;
+      eyeScaleY *= 1.0 - phase * 0.88;
     }
-    const eyeSizeScale = ag.lifeStage === 'baby' ? 1.18 : ag.lifeStage === 'toddler' ? 1.12 : 1.0;
+    const eyeSizeScale = isBaby ? 1.18 : isToddler ? 1.12 : isChild ? 1.05 : 1.0;
 
     // 2. Subtle animated gaze (looks around gently, glances down at flowers, or focuses on neighbor)
-    let gazeX = Math.sin(elapsedSeconds * 1.15 + i * 2.3) * 0.0022;
-    let gazeY = Math.cos(elapsedSeconds * 0.85 + i * 1.7) * 0.0012;
+    let gazeX = Math.sin(elapsedSeconds * 1.15 + i * 2.3) * 0.0018;
+    let gazeY = Math.cos(elapsedSeconds * 0.85 + i * 1.7) * 0.001;
     if (chattingWithNeighbor) {
       gazeX *= 0.25;
-      gazeY = 0.001;
+      gazeY = 0.0008;
     } else if (ag.activity === 'interacting' && ag.activityKind === 'flora') {
-      gazeY = -0.0024;
+      gazeY = -0.002;
     }
 
+    const eyeY = 0.041;
+    const eyeX = 0.011;
+
+    // White sclera backing
+    this.deriveChildMatrix(headMat, this.jointMatB, -eyeX, eyeY, 0.0254, 0, 0, 0, eyeSizeScale, eyeScaleY * eyeSizeScale, 1);
+    this.leftScleraBatch.setMatrixAt(i, this.jointMatB);
+    this.deriveChildMatrix(headMat, this.jointMatB, eyeX, eyeY, 0.0254, 0, 0, 0, eyeSizeScale, eyeScaleY * eyeSizeScale, 1);
+    this.rightScleraBatch.setMatrixAt(i, this.jointMatB);
+
+    // Dark glossy pupils (shift slightly with gaze)
     this.deriveChildMatrix(
       headMat,
       this.jointMatB,
-      -0.0125 + gazeX,
-      0.0445 + gazeY,
-      0.0316,
+      -eyeX + gazeX,
+      eyeY + gazeY,
+      0.0258,
       0,
       0,
       0,
@@ -894,13 +1035,12 @@ export class VillagerSystem {
       1
     );
     this.leftEyeBatch.setMatrixAt(i, this.jointMatB);
-
     this.deriveChildMatrix(
       headMat,
       this.jointMatB,
-      0.0125 + gazeX,
-      0.0445 + gazeY,
-      0.0316,
+      eyeX + gazeX,
+      eyeY + gazeY,
+      0.0258,
       0,
       0,
       0,
@@ -910,55 +1050,181 @@ export class VillagerSystem {
     );
     this.rightEyeBatch.setMatrixAt(i, this.jointMatB);
 
-    // 3. Expressive animated mouth (smiling, chatting/talking, baby cooing, wonder at flora/water)
-    let mouthScaleX = 0.95;
-    let mouthScaleY = 0.72;
-    let mouthY = 0.028;
-
-    if (ag.lifeStage === 'baby') {
-      const coo = Math.max(0, Math.sin(elapsedSeconds * 4.8 + i * 1.9));
-      mouthScaleX = 0.58 + coo * 0.25;
-      mouthScaleY = 0.7 + coo * 1.05;
-    } else if (chattingWithNeighbor) {
-      const talk = 0.5 + 0.5 * Math.sin(elapsedSeconds * 10.5 + i * 2.1);
-      mouthScaleX = 0.95 + talk * 0.25;
-      mouthScaleY = 0.65 + talk * 1.25;
-      mouthY = 0.0275 - talk * 0.001;
-    } else if (ag.lifeStage === 'child' || ag.lifeStage === 'toddler') {
-      const giggle = Math.max(0, Math.sin(elapsedSeconds * 3.2 + i * 1.4));
-      mouthScaleX = 1.05 + giggle * 0.18;
-      mouthScaleY = 0.8 + giggle * 0.55;
-    } else if (ag.activity === 'interacting' && (ag.activityKind === 'flora' || ag.activityKind === 'pond' || ag.activityKind === 'pier')) {
-      mouthScaleX = 0.85;
-      mouthScaleY = 1.15;
+    // Bright specular catchlight dots (hide during blink)
+    if (eyeScaleY > 0.35) {
+      const cScale = isBaby || isToddler ? 1.15 : 1.0;
+      this.deriveChildMatrix(
+        headMat,
+        this.jointMatB,
+        -eyeX + gazeX - 0.0016,
+        eyeY + gazeY + 0.0018,
+        0.0263,
+        0,
+        0,
+        0,
+        cScale,
+        cScale,
+        1
+      );
+      this.leftCatchlightBatch.setMatrixAt(i, this.jointMatB);
+      this.deriveChildMatrix(
+        headMat,
+        this.jointMatB,
+        eyeX + gazeX - 0.0016,
+        eyeY + gazeY + 0.0018,
+        0.0263,
+        0,
+        0,
+        0,
+        cScale,
+        cScale,
+        1
+      );
+      this.rightCatchlightBatch.setMatrixAt(i, this.jointMatB);
+    } else {
+      this.leftCatchlightBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.rightCatchlightBatch.setMatrixAt(i, this.hiddenMatrix);
     }
 
+    // Subtle outer eyelashes for female residents (child, adult, elderly)
+    if (isFemale && !isBaby && !isToddler && eyeScaleY > 0.4) {
+      this.deriveChildMatrix(headMat, this.jointMatB, -eyeX - 0.0052, eyeY + 0.003, 0.0259, 0, 0, -0.22);
+      this.leftLashBatch.setMatrixAt(i, this.jointMatB);
+      this.deriveChildMatrix(headMat, this.jointMatB, eyeX + 0.0052, eyeY + 0.003, 0.0259, 0, 0, 0.22);
+      this.rightLashBatch.setMatrixAt(i, this.jointMatB);
+    } else {
+      this.leftLashBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.rightLashBatch.setMatrixAt(i, this.hiddenMatrix);
+    }
+
+    // 3. Expressive hair-colored eyebrows (lift & tilt when chatting, admiring flora/water, or blinking)
+    let browLift = 0;
+    let browTilt = 0;
+    if (chattingWithNeighbor) {
+      browLift = 0.0018 + Math.sin(elapsedSeconds * 4.5 + i) * 0.0008;
+      browTilt = 0.08;
+    } else if (ag.activity === 'interacting' && (ag.activityKind === 'flora' || ag.activityKind === 'pier' || ag.activityKind === 'pond')) {
+      browLift = 0.0014;
+      browTilt = 0.06;
+    } else if (isElderly) {
+      browLift = -0.0008;
+      browTilt = -0.04;
+    }
+    const browScaleX = isBaby ? 0.72 : isToddler ? 0.82 : isElderly ? 1.12 : 1.0;
+    const browScaleY = isElderly ? 1.18 : 1.0;
     this.deriveChildMatrix(
       headMat,
       this.jointMatB,
+      -eyeX,
+      0.0484 + browLift,
+      0.026,
       0,
-      mouthY,
-      0.0316,
       0,
-      0,
-      0,
-      mouthScaleX,
-      mouthScaleY,
+      browTilt,
+      browScaleX,
+      browScaleY,
       1
     );
-    this.mouthBatch.setMatrixAt(i, this.jointMatB);
+    this.leftBrowBatch.setMatrixAt(i, this.jointMatB);
+    this.deriveChildMatrix(
+      headMat,
+      this.jointMatB,
+      eyeX,
+      0.0484 + browLift,
+      0.026,
+      0,
+      0,
+      -browTilt,
+      browScaleX,
+      browScaleY,
+      1
+    );
+    this.rightBrowBatch.setMatrixAt(i, this.jointMatB);
 
-    // 4. Soft rosy cheeks (brighter/rounder on babies, toddlers & kids)
-    const cheekScale =
-      ag.lifeStage === 'baby'
-        ? 1.22
-        : ag.lifeStage === 'toddler'
-        ? 1.15
-        : ag.lifeStage === 'child'
-        ? 1.05
-        : 0.78;
-    this.deriveChildMatrix(headMat, this.jointMatB, 0, 0, 0, 0, 0, 0, cheekScale, cheekScale, 1);
+    // 4. Expressive curved smile vs. open chat mouth + cute baby pacifier
+    const mouthY = 0.0235;
+    let showOpenChat = false;
+    let showPacifier = false;
+    let mouthScaleX = 0.96;
+    let mouthScaleY = 0.96;
+
+    if (isBaby) {
+      const coo = Math.sin(elapsedSeconds * 3.6 + i * 1.9);
+      if (coo > 0.55) {
+        showOpenChat = true;
+        mouthScaleX = 0.62 + (coo - 0.55) * 0.4;
+        mouthScaleY = 0.65 + (coo - 0.55) * 0.6;
+      } else {
+        showPacifier = true;
+      }
+    } else if (chattingWithNeighbor) {
+      const talk = 0.5 + 0.5 * Math.sin(elapsedSeconds * 10.5 + i * 2.1);
+      if (talk > 0.45) {
+        showOpenChat = true;
+        mouthScaleX = 0.82 + talk * 0.25;
+        mouthScaleY = 0.58 + talk * 0.65;
+      } else {
+        mouthScaleX = 1.08;
+        mouthScaleY = 1.02;
+      }
+    } else if (isChild || isToddler) {
+      const giggle = Math.max(0, Math.sin(elapsedSeconds * 3.2 + i * 1.4));
+      mouthScaleX = 1.04 + giggle * 0.16;
+      mouthScaleY = 1.0 + giggle * 0.22;
+    } else if (
+      ag.activity === 'interacting' &&
+      (ag.activityKind === 'flora' || ag.activityKind === 'pond' || ag.activityKind === 'pier')
+    ) {
+      mouthScaleX = 1.06;
+      mouthScaleY = 1.12;
+    } else if (isElderly) {
+      mouthScaleX = 0.88;
+      mouthScaleY = 0.88;
+    }
+
+    if (showPacifier) {
+      const pacBob = Math.sin(elapsedSeconds * 5.2 + i) * 0.0006;
+      this.deriveChildMatrix(headMat, this.jointMatB, 0, pacBob, 0, 0, 0, 0);
+      this.pacifierBatch.setMatrixAt(i, this.jointMatB);
+      this.mouthBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.chatMouthBatch.setMatrixAt(i, this.hiddenMatrix);
+    } else if (showOpenChat) {
+      this.pacifierBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.mouthBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.deriveChildMatrix(headMat, this.jointMatB, 0, mouthY, 0.0256, 0, 0, 0, mouthScaleX, mouthScaleY, 1);
+      this.chatMouthBatch.setMatrixAt(i, this.jointMatB);
+    } else {
+      this.pacifierBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.chatMouthBatch.setMatrixAt(i, this.hiddenMatrix);
+      this.deriveChildMatrix(headMat, this.jointMatB, 0, mouthY, 0.0256, 0, 0, 0, mouthScaleX, mouthScaleY, 1);
+      this.mouthBatch.setMatrixAt(i, this.jointMatB);
+    }
+
+    // 5. Soft rosy cheeks (higher & fuller on babies, toddlers & kids)
+    const cheekScale = isBaby ? 1.25 : isToddler ? 1.16 : isChild ? 1.04 : 0.78;
+    const cheekOffsetY = isBaby ? 0.0022 : isToddler ? 0.0014 : 0;
+    this.deriveChildMatrix(headMat, this.jointMatB, 0, cheekOffsetY, 0, 0, 0, 0, cheekScale, cheekScale, 1);
     this.cheeksBatch.setMatrixAt(i, this.jointMatB);
+
+    // 6. Life-stage & gender face details: elder spectacles & male beard/mustache
+    if (ag.lifeStage === 'elderly' && ag.traitHash % 5 < 3) {
+      this.deriveChildMatrix(headMat, this.jointMatB, 0, 0, 0, 0, 0, 0);
+      this.glassesBatch.setMatrixAt(i, this.jointMatB);
+    } else {
+      this.glassesBatch.setMatrixAt(i, this.hiddenMatrix);
+    }
+
+    const showBeard =
+      !isFemale &&
+      ((ag.lifeStage === 'elderly' && ag.traitHash % 5 < 4) ||
+        (ag.lifeStage === 'adult' && ag.traitHash % 5 < 2));
+    if (showBeard) {
+      const beardScale = ag.lifeStage === 'elderly' ? 1.05 : 0.88;
+      this.deriveChildMatrix(headMat, this.jointMatB, 0, 0, 0, 0, 0, 0, beardScale, beardScale, beardScale);
+      this.beardBatch.setMatrixAt(i, this.jointMatB);
+    } else {
+      this.beardBatch.setMatrixAt(i, this.hiddenMatrix);
+    }
   }
 
   public update(dt: number, elapsedSeconds: number, world: ChunkedWorld | null, timeOfDay: number): void {
@@ -1317,27 +1583,46 @@ export class VillagerSystem {
       this.chestBatch.setMatrixAt(i, this.chestMat);
       this.cachedChestMats[i].copy(this.chestMat);
 
-      // Pregnant adult female maternity belly bump (grows smoothly over pregnancy)
+      // Pregnant adult female maternity belly bump (anchored at front of torso, grows prominently over pregnancy)
       if (ag.isPregnant && ag.lifeStage === 'adult') {
-        const bScale = 0.42 + ag.pregnancyProgress * 0.68;
-        this.deriveChildMatrix(this.chestMat, this.jointMatA, 0, 0, 0, 0, 0, 0, bScale, bScale, bScale);
+        const bScaleXY = 0.65 + ag.pregnancyProgress * 0.6;
+        const bScaleZ = 0.62 + ag.pregnancyProgress * 0.83;
+        this.deriveChildMatrix(
+          this.chestMat,
+          this.jointMatA,
+          0,
+          0.008,
+          0.016,
+          0,
+          0,
+          0,
+          bScaleXY,
+          bScaleXY,
+          bScaleZ
+        );
         this.bellyBatch.setMatrixAt(i, this.jointMatA);
       } else {
         this.bellyBatch.setMatrixAt(i, this.hiddenMatrix);
       }
 
-      // Neck -> Head + Hair (Short vs Female Long Hair) + Animated Face
+      // Neck -> Head + Hair (Short vs Female Long Hair + Toddler Tuft) + Animated Face
       const hs = metrics.headScale;
       this.deriveChildMatrix(this.chestMat, this.headMat, 0, NECK_Y, 0, neckPitch, neckYaw, neckRoll, hs, hs, hs);
       this.headBatch.setMatrixAt(i, this.headMat);
-      const hairScaleY = isToddler ? 0.72 : 1.0;
-      this.deriveChildMatrix(this.headMat, this.jointMatA, 0, isToddler ? 0.014 : 0, 0, 0, 0, 0, 1, hairScaleY, 1);
+      const hairScaleY = isToddler ? 0.78 : 1.0;
+      this.deriveChildMatrix(this.headMat, this.jointMatA, 0, isToddler ? 0.01 : 0, 0, 0, 0, 0, 1, hairScaleY, 1);
       if (isFemaleLongHair) {
         this.femaleHairBatch.setMatrixAt(i, this.jointMatA);
         this.hairBatch.setMatrixAt(i, this.hiddenMatrix);
       } else {
         this.hairBatch.setMatrixAt(i, this.jointMatA);
         this.femaleHairBatch.setMatrixAt(i, this.hiddenMatrix);
+      }
+      if (isToddler) {
+        this.deriveChildMatrix(this.headMat, this.jointMatA, 0, 0.004, 0, 0, 0, 0);
+        this.hairTuftBatch.setMatrixAt(i, this.jointMatA);
+      } else {
+        this.hairTuftBatch.setMatrixAt(i, this.hiddenMatrix);
       }
 
       // Festive & Spooky Seasonal Villager Hats (parented directly to headMat!)
@@ -1466,14 +1751,15 @@ export class VillagerSystem {
       this.deriveChildMatrix(this.pelvisMat, this.chestMat, 0, WAIST_Y, 0, 0.08, 0, 0);
       this.chestBatch.setMatrixAt(i, this.chestMat);
 
-      // Baby head turns gently outward with blinking/cooing animated face!
-      const bhs = 1.32;
+      // Baby head turns gently outward with blinking/cooing animated face & top hair tuft!
+      const bhs = 1.12;
       const headLook = Math.sin(elapsedSeconds * 1.9 + i * 2.1) * 0.24;
       this.deriveChildMatrix(this.chestMat, this.headMat, 0, NECK_Y, 0, -0.18, 0.35 + headLook, -0.45, bhs, bhs, bhs);
       this.headBatch.setMatrixAt(i, this.headMat);
-      // Soft tiny baby hair tuft
-      this.deriveChildMatrix(this.headMat, this.jointMatA, 0, 0.024, 0, 0, 0, 0, 0.62, 0.52, 0.62);
-      this.hairBatch.setMatrixAt(i, this.jointMatA);
+      // Cute baby curl tuft on top of head
+      this.deriveChildMatrix(this.headMat, this.jointMatA, 0, 0, 0, 0, 0, 0, 1.05, 1.05, 1.05);
+      this.hairTuftBatch.setMatrixAt(i, this.jointMatA);
+      this.hairBatch.setMatrixAt(i, this.hiddenMatrix);
       this.updateAnimatedFace(i, ag, this.headMat, dt, elapsedSeconds, false);
 
       // Cute tiny baby leg kicks & arm wiggles!
@@ -1526,10 +1812,18 @@ export class VillagerSystem {
     for (const b of this.allBatches) {
       b.dispose();
     }
+    this.scleraGeo.dispose();
     this.eyeGeo.dispose();
+    this.catchlightGeo.dispose();
+    this.browGeo.dispose();
+    this.lashGeo.dispose();
     this.mouthGeo.dispose();
+    this.chatMouthGeo.dispose();
     this.cheeksGeo.dispose();
+    this.scleraMaterial.dispose();
+    this.catchlightMaterial.dispose();
     this.eyeMaterial.dispose();
+    this.browMaterial.dispose();
     this.mouthMaterial.dispose();
     this.cheeksMaterial.dispose();
     this.spiritMaterial.dispose();

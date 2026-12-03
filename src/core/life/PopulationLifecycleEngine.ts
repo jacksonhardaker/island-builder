@@ -9,6 +9,7 @@ import {
   PREGNANCY_DURATION_SEC,
   ResidentGender,
   ResidentLifeStage,
+  SKIN_TONE_PALETTE,
   STAGE_MAX_AGE_SEC,
   TUNIC_PALETTE,
 } from './ResidentTypes';
@@ -102,6 +103,10 @@ function sanitizeResident(raw: Partial<PersistentResident>, fallbackIndex: numbe
       typeof raw.hairColorHex === 'string' && raw.hairColorHex.startsWith('#')
         ? raw.hairColorHex
         : HAIR_PALETTE[fallbackIndex % HAIR_PALETTE.length],
+    skinToneHex:
+      typeof raw.skinToneHex === 'string' && raw.skinToneHex.startsWith('#')
+        ? raw.skinToneHex
+        : SKIN_TONE_PALETTE[fallbackIndex % SKIN_TONE_PALETTE.length],
     isPregnant: gender === 'female' && lifeStage === 'adult' ? Boolean(raw.isPregnant) : false,
     pregnancySec:
       gender === 'female' && lifeStage === 'adult' && raw.isPregnant && typeof raw.pregnancySec === 'number'
@@ -356,6 +361,7 @@ export class PopulationLifecycleEngine {
               ? BABY_SWADDLE_PALETTE[idx % BABY_SWADDLE_PALETTE.length]
               : TUNIC_PALETTE[idx % TUNIC_PALETTE.length],
           hairColorHex: HAIR_PALETTE[idx % HAIR_PALETTE.length],
+          skinToneHex: SKIN_TONE_PALETTE[(idx * 5) % SKIN_TONE_PALETTE.length],
           isPregnant: false,
           pregnancySec: 0,
           postpartumCooldownSec: 0,
@@ -427,6 +433,10 @@ export class PopulationLifecycleEngine {
               : father && babyIdx % 3 === 1
               ? father.hairColorHex
               : HAIR_PALETTE[babyIdx % HAIR_PALETTE.length];
+          const inheritedSkin =
+            babyIdx % 2 === 0
+              ? r.skinToneHex ?? SKIN_TONE_PALETTE[babyIdx % SKIN_TONE_PALETTE.length]
+              : father?.skinToneHex ?? SKIN_TONE_PALETTE[(babyIdx * 5) % SKIN_TONE_PALETTE.length];
 
           const baby: PersistentResident = {
             id: `res_${babyIdx}`,
@@ -437,6 +447,7 @@ export class PopulationLifecycleEngine {
             homeDwellingId: r.homeDwellingId,
             tunicColorHex: BABY_SWADDLE_PALETTE[babyIdx % BABY_SWADDLE_PALETTE.length],
             hairColorHex: inheritedHair,
+            skinToneHex: inheritedSkin,
             isPregnant: false,
             pregnancySec: 0,
             postpartumCooldownSec: 0,
@@ -586,6 +597,7 @@ export class PopulationLifecycleEngine {
             homeDwellingId: dwelling.id,
             tunicColorHex: TUNIC_PALETTE[idx % TUNIC_PALETTE.length],
             hairColorHex: HAIR_PALETTE[idx % HAIR_PALETTE.length],
+            skinToneHex: SKIN_TONE_PALETTE[(idx * 5) % SKIN_TONE_PALETTE.length],
             isPregnant: false,
             pregnancySec: 0,
             postpartumCooldownSec: 0,

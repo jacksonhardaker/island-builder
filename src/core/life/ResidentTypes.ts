@@ -18,6 +18,7 @@ export interface PersistentResident {
   homeDwellingId: string;
   tunicColorHex: string;
   hairColorHex: string;
+  skinToneHex?: string;
   /** Female adult pregnancy tracking */
   isPregnant: boolean;
   pregnancySec: number;
@@ -66,6 +67,15 @@ export const HAIR_PALETTE: ReadonlyArray<string> = [
   '#c9974c', // Golden honey
   '#4f3a2c', // Soft walnut
   '#704229', // Cinnamon brown
+];
+
+export const SKIN_TONE_PALETTE: ReadonlyArray<string> = [
+  '#f6d2ba', // Warm porcelain peach
+  '#eec0a0', // Sunlit apricot
+  '#e0a984', // Golden honey
+  '#c98d64', // Warm caramel
+  '#a66c49', // Rich chestnut
+  '#7d4d34', // Deep espresso
 ];
 
 export const ELDERLY_HAIR_HEX = '#e4e8ee';
