@@ -8,7 +8,7 @@ import {
 import { PackEntitlementManager } from '../core/packs/PackEntitlementManager';
 import { MilestoneTier } from '../core/progression/MilestoneDefinitions';
 import { ProgressionEngine, ProgressionStatus } from '../core/progression/ProgressionEngine';
-import { SeasonPreference } from '../core/seasons/SeasonalEventManager';
+import { SeasonPreference, SeasonThemeId } from '../core/seasons/SeasonalEventManager';
 import { SculptToolId } from '../core/tools/TerrainSculptor';
 import { getWeatherLabel } from '../core/weather/WeatherController';
 import { BIOME_CATALOG, DEFAULT_BIOME_ID, IslandBiomeId, WeatherType } from '../core/world/BiomeDefinitions';
@@ -20,7 +20,13 @@ import {
   timeToDialAngleDeg,
   wrapTimeOfDay,
 } from '../render/lighting/TimeOfDayPresets';
-import { BuildSubCategory, PREFAB_CATALOG, PrefabMetadata } from '../render/prefabs/PrefabCatalog';
+import {
+  BuildSubCategory,
+  getPrefabMetadata,
+  isPrefabAvailableInSeason,
+  PREFAB_CATALOG,
+  PrefabMetadata,
+} from '../render/prefabs/PrefabCatalog';
 import { GraphicsQuality } from '../render/SceneManager';
 import { SavedIslandRecord } from '../storage/IslandSaveStore';
 import { renderBiomeIcon } from './BiomeIcons';
@@ -121,6 +127,7 @@ export class HudController {
   private pendingDeleteSlotId: string | null = null;
   private graphicsQuality: GraphicsQuality = 'performance';
   private seasonPreference: SeasonPreference = 'auto';
+  private activeSeason: SeasonThemeId = 'none';
   private selectedNewBiomeId: IslandBiomeId = DEFAULT_BIOME_ID;
   private milestonePopoverOpen = false;
   private saveModalOpen = false;
@@ -798,6 +805,18 @@ export class HudController {
     });
   }
 
+  public setActiveSeasonVisual(season: SeasonThemeId): void {
+    this.activeSeason = season;
+    if (this.activeMode === 'prefab' && this.activePrefabId) {
+      const meta = getPrefabMetadata(this.activePrefabId);
+      if (meta && !isPrefabAvailableInSeason(meta, season)) {
+        this.selectViewportControl('orbit');
+        return;
+      }
+    }
+    this.renderDockItems();
+  }
+
   public isTimeDialDragging(): boolean {
     return this.timeDialDragging;
   }
@@ -871,6 +890,7 @@ export class HudController {
     } else {
       const prefabs = PREFAB_CATALOG.filter((p) => {
         if (p.category !== this.activeCategory) return false;
+        if (!isPrefabAvailableInSeason(p, this.activeSeason)) return false;
         if (this.activeCategory === 'buildings') {
           return (p.buildSubCategory ?? 'structures') === this.activeBuildSubCategory;
         }

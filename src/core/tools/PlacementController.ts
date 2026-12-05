@@ -1,5 +1,6 @@
 import { DEFAULT_MATERIAL_PACK_ID, MaterialPackId } from '../packs/MaterialPackCatalog';
-import { getPrefabMetadata, PrefabMetadata } from '../../render/prefabs/PrefabCatalog';
+import { SeasonThemeId } from '../seasons/SeasonalEventManager';
+import { getPrefabMetadata, isPrefabAvailableInSeason, PrefabMetadata } from '../../render/prefabs/PrefabCatalog';
 import { ChunkedWorld } from '../world/ChunkedWorld';
 import { MAX_STACK_LEVEL } from '../world/IslandChunk';
 import { PlacedEntity, SEA_LEVEL_STEPS } from '../world/types';
@@ -26,9 +27,14 @@ export function resolvePlacementTarget(
   world: ChunkedWorld,
   prefab: PrefabMetadata,
   rawWx: number,
-  rawWz: number
+  rawWz: number,
+  activeSeason?: SeasonThemeId
 ): ResolvedPlacementTarget {
   const { wx, wz } = snapCoordForPrefab(prefab, rawWx, rawWz);
+
+  if (activeSeason !== undefined && !isPrefabAvailableInSeason(prefab, activeSeason)) {
+    return { valid: false, wx, wz, stackLevel: 0, baseYSteps: world.getHeight(wx, wz) };
+  }
 
   if (!prefab.isModularTimber) {
     const h = world.getHeight(wx, wz);
@@ -222,9 +228,10 @@ export function canPlacePrefabAt(
   world: ChunkedWorld,
   prefab: PrefabMetadata,
   wx: number,
-  wz: number
+  wz: number,
+  activeSeason?: SeasonThemeId
 ): boolean {
-  return resolvePlacementTarget(world, prefab, wx, wz).valid;
+  return resolvePlacementTarget(world, prefab, wx, wz, activeSeason).valid;
 }
 
 export function placePrefabCommand(
@@ -233,12 +240,13 @@ export function placePrefabCommand(
   rawWx: number,
   rawWz: number,
   rotationQuarterTurns: 0 | 1 | 2 | 3,
-  materialPackId?: MaterialPackId
+  materialPackId?: MaterialPackId,
+  activeSeason?: SeasonThemeId
 ): WorldCommand | null {
   const meta = getPrefabMetadata(prefabId);
   if (!meta) return null;
 
-  const target = resolvePlacementTarget(world, meta, rawWx, rawWz);
+  const target = resolvePlacementTarget(world, meta, rawWx, rawWz, activeSeason);
   if (!target.valid) {
     return null;
   }

@@ -966,31 +966,30 @@ export class VoxelPrefabCatalog {
       ])
     );
 
-    this.geometries.set(
-      'xmas_snowman',
-      buildCompositeBoxGeometry([
-        // 3 stacked snowballs
-        { x: 0, y: 0, z: 0, w: 0.3, h: 0.23, d: 0.3, tileTop: W, tint: [1.02, 1.04, 1.08] },
-        { x: 0, y: 0.21, z: 0, w: 0.23, h: 0.18, d: 0.23, tileTop: W, tint: [1.03, 1.05, 1.09] },
-        { x: 0, y: 0.38, z: 0, w: 0.17, h: 0.15, d: 0.17, tileTop: W, tint: [1.04, 1.06, 1.1] },
-        // Cozy crimson scarf + hanging tail
-        { x: 0, y: 0.365, z: 0, w: 0.195, h: 0.036, d: 0.195, tileTop: W, tint: [0.92, 0.16, 0.2] },
-        { x: 0.055, y: 0.26, z: 0.105, w: 0.042, h: 0.11, d: 0.028, tileTop: W, tint: [0.92, 0.16, 0.2] },
-        // Carrot nose (+Z) + coal eyes + coal buttons
-        { x: 0, y: 0.44, z: 0.115, w: 0.032, h: 0.032, d: 0.08, tileTop: W, tint: [1.0, 0.5, 0.12] },
-        { x: -0.038, y: 0.47, z: 0.086, w: 0.022, h: 0.022, d: 0.015, tileTop: W, tint: [0.14, 0.14, 0.16] },
-        { x: 0.038, y: 0.47, z: 0.086, w: 0.022, h: 0.022, d: 0.015, tileTop: W, tint: [0.14, 0.14, 0.16] },
-        { x: 0, y: 0.3, z: 0.118, w: 0.024, h: 0.024, d: 0.015, tileTop: W, tint: [0.15, 0.15, 0.18] },
-        { x: 0, y: 0.24, z: 0.118, w: 0.024, h: 0.024, d: 0.015, tileTop: W, tint: [0.15, 0.15, 0.18] },
-        // Twig arms
-        { x: -0.17, y: 0.31, z: 0, w: 0.14, h: 0.024, d: 0.024, tileTop: AtlasTile.TimberBeam },
-        { x: 0.17, y: 0.31, z: 0, w: 0.14, h: 0.024, d: 0.024, tileTop: AtlasTile.TimberBeam },
-        // Dapper charcoal top hat with holly band
-        { x: 0, y: 0.525, z: 0, w: 0.22, h: 0.022, d: 0.22, tileTop: W, tint: [0.18, 0.19, 0.23] },
-        { x: 0, y: 0.545, z: 0, w: 0.14, h: 0.024, d: 0.14, tileTop: W, tint: [0.9, 0.16, 0.2] },
-        { x: 0, y: 0.568, z: 0, w: 0.136, h: 0.1, d: 0.136, tileTop: W, tint: [0.18, 0.19, 0.23] },
-      ])
-    );
+    const snowmanBoxes: VoxelBoxSpec[] = [
+      // 3 stacked snowballs
+      { x: 0, y: 0, z: 0, w: 0.3, h: 0.23, d: 0.3, tileTop: W, tint: [1.02, 1.04, 1.08] },
+      { x: 0, y: 0.21, z: 0, w: 0.23, h: 0.18, d: 0.23, tileTop: W, tint: [1.03, 1.05, 1.09] },
+      { x: 0, y: 0.38, z: 0, w: 0.17, h: 0.15, d: 0.17, tileTop: W, tint: [1.04, 1.06, 1.1] },
+      // Cozy crimson scarf + hanging tail
+      { x: 0, y: 0.365, z: 0, w: 0.195, h: 0.036, d: 0.195, tileTop: W, tint: [0.92, 0.16, 0.2] },
+      { x: 0.055, y: 0.26, z: 0.105, w: 0.042, h: 0.11, d: 0.028, tileTop: W, tint: [0.92, 0.16, 0.2] },
+      // Carrot nose (+Z) + coal eyes + coal buttons
+      { x: 0, y: 0.44, z: 0.115, w: 0.032, h: 0.032, d: 0.08, tileTop: W, tint: [1.0, 0.5, 0.12] },
+      { x: -0.038, y: 0.47, z: 0.086, w: 0.022, h: 0.022, d: 0.015, tileTop: W, tint: [0.14, 0.14, 0.16] },
+      { x: 0.038, y: 0.47, z: 0.086, w: 0.022, h: 0.022, d: 0.015, tileTop: W, tint: [0.14, 0.14, 0.16] },
+      { x: 0, y: 0.3, z: 0.118, w: 0.024, h: 0.024, d: 0.015, tileTop: W, tint: [0.15, 0.15, 0.18] },
+      { x: 0, y: 0.24, z: 0.118, w: 0.024, h: 0.024, d: 0.015, tileTop: W, tint: [0.15, 0.15, 0.18] },
+      // Twig arms
+      { x: -0.17, y: 0.31, z: 0, w: 0.14, h: 0.024, d: 0.024, tileTop: AtlasTile.TimberBeam },
+      { x: 0.17, y: 0.31, z: 0, w: 0.14, h: 0.024, d: 0.024, tileTop: AtlasTile.TimberBeam },
+      // Dapper charcoal top hat with holly band
+      { x: 0, y: 0.525, z: 0, w: 0.22, h: 0.022, d: 0.22, tileTop: W, tint: [0.18, 0.19, 0.23] },
+      { x: 0, y: 0.545, z: 0, w: 0.14, h: 0.024, d: 0.14, tileTop: W, tint: [0.9, 0.16, 0.2] },
+      { x: 0, y: 0.568, z: 0, w: 0.136, h: 0.1, d: 0.136, tileTop: W, tint: [0.18, 0.19, 0.23] },
+    ];
+    this.geometries.set('xmas_snowman', buildCompositeBoxGeometry(snowmanBoxes));
+    this.geometries.set('snowman', buildCompositeBoxGeometry(snowmanBoxes));
 
     this.geometries.set(
       'xmas_candy_cane',

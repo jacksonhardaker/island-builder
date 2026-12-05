@@ -4,15 +4,22 @@ import {
   parseSeasonQueryOverride,
   resolveActiveSeason,
 } from '../src/core/seasons/SeasonalEventManager';
+import {
+  clearSeasonalPlaceablesAcrossIslands,
+  clearSeasonalPlaceablesFromWorld,
+} from '../src/core/seasons/SeasonalPlaceableCleaner';
+import { placePrefabCommand } from '../src/core/tools/PlacementController';
 import { WeatherController } from '../src/core/weather/WeatherController';
 import {
   BIOME_CATALOG,
   DEFAULT_BIOME_ID,
   getBiomeSpec,
 } from '../src/core/world/BiomeDefinitions';
+import { ChunkedWorld } from '../src/core/world/ChunkedWorld';
 import { createIslandForBiome } from '../src/core/world/WorldGenerator';
 import { buildArchipelagoScene } from '../src/render/ArchipelagoBuilder';
 import { VillagerSystem } from '../src/render/life/VillagerSystem';
+import { getPrefabMetadata, isPrefabAvailableInSeason } from '../src/render/prefabs/PrefabCatalog';
 import { VoxelPrefabCatalog } from '../src/render/prefabs/VoxelPrefabBuilder';
 import { SeasonalDecorationSystem } from '../src/render/seasons/SeasonalDecorationSystem';
 import { SeasonalSkyAndLifeSystem } from '../src/render/seasons/SeasonalSkyAndLifeSystem';
@@ -277,5 +284,80 @@ describe('Island Biomes, Dynamic Weather & Epic Seasonal Spectacles', () => {
 
     biomedGeo.dispose();
     fallbackGeo.dispose();
+  });
+
+  it('allows placing snowmen only during Christmas and permanently clears them across all islands when the season changes', async () => {
+    const snowmanMeta = getPrefabMetadata('snowman');
+    expect(snowmanMeta).toBeDefined();
+    expect(snowmanMeta!.seasonalTheme).toBe('christmas');
+    expect(isPrefabAvailableInSeason(snowmanMeta!, 'christmas')).toBe(true);
+    expect(isPrefabAvailableInSeason(snowmanMeta!, 'halloween')).toBe(false);
+    expect(isPrefabAvailableInSeason(snowmanMeta!, 'none')).toBe(false);
+
+    const catalog = new VoxelPrefabCatalog();
+    expect(catalog.getGeometry('snowman')).toBeDefined();
+    catalog.dispose();
+
+    const world = new ChunkedWorld(24);
+    for (let z = -6; z <= 6; z++) {
+      for (let x = -6; x <= 6; x++) {
+        world.setCell(x, z, { height: 20, waterLevel: 0 });
+      }
+    }
+
+    // Cannot place snowman outside Christmas season
+    expect(placePrefabCommand(world, 'snowman', 0, 0, 0, undefined, 'none')).toBeNull();
+    expect(placePrefabCommand(world, 'snowman', 0, 0, 0, undefined, 'halloween')).toBeNull();
+
+    // Can place snowman during Christmas season alongside permanent props
+    expect(placePrefabCommand(world, 'snowman', 0, 0, 0, undefined, 'christmas')).not.toBeNull();
+    expect(placePrefabCommand(world, 'lantern', 3, 0, 0, undefined, 'christmas')).not.toBeNull();
+    expect(world.getEntityAt(0, 0, 0)?.prefabId).toBe('snowman');
+    expect(world.getEntityAt(3, 0, 0)?.prefabId).toBe('lantern');
+
+    // Staying in Christmas keeps the snowman
+    expect(clearSeasonalPlaceablesFromWorld(world, 'christmas')).toBe(0);
+    expect(world.getEntityAt(0, 0, 0)?.prefabId).toBe('snowman');
+
+    // Save two island records containing placed snowmen
+    const islands = [
+      {
+        slotId: 'slot_a',
+        name: 'Winter Isle',
+        updatedAt: 1,
+        highestUnlockedTier: 1,
+        sandboxMode: false,
+        timeOfDay: 0.5,
+        world: world.toJSON(),
+      },
+      {
+        slotId: 'slot_b',
+        name: 'Frost Cove',
+        updatedAt: 1,
+        highestUnlockedTier: 1,
+        sandboxMode: false,
+        timeOfDay: 0.5,
+        world: world.toJSON(),
+      },
+    ];
+
+    // Season changes away from Christmas -> live world and all saved islands are permanently cleared
+    expect(clearSeasonalPlaceablesFromWorld(world, 'none')).toBe(1);
+    expect(world.getEntityAt(0, 0, 0)).toBeUndefined();
+    expect(world.getEntityAt(3, 0, 0)?.prefabId).toBe('lantern');
+
+    const persistedIds: string[] = [];
+    const sweep = await clearSeasonalPlaceablesAcrossIslands(islands, 'halloween', async (rec) => {
+      persistedIds.push(rec.slotId);
+    });
+    expect(sweep.totalRemoved).toBe(2);
+    expect(sweep.modifiedSlotIds).toEqual(['slot_a', 'slot_b']);
+    expect(persistedIds).toEqual(['slot_a', 'slot_b']);
+
+    // Switching back to Christmas later does NOT resurrect cleared snowmen
+    const reloaded = ChunkedWorld.fromJSON(islands[0].world);
+    expect(clearSeasonalPlaceablesFromWorld(reloaded, 'christmas')).toBe(0);
+    expect(reloaded.getAllEntities().some((e) => e.prefabId === 'snowman')).toBe(false);
+    expect(reloaded.getAllEntities().some((e) => e.prefabId === 'lantern')).toBe(true);
   });
 });

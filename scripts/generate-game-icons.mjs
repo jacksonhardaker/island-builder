@@ -43,6 +43,7 @@ const ICON_NAMES = [
   'wood-canoe',
   'pagoda',
   'arch-bridge',
+  'snowman',
 
   // Milestones & UI actions
   'sprout',

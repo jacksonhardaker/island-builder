@@ -1,3 +1,4 @@
+import { SeasonThemeId } from '../../core/seasons/SeasonalEventManager';
 import { GameIconName } from '../../ui/GameIcons';
 
 export type PlacementSurfaceRule = 'dry_land' | 'water_only' | 'shore_or_shallow' | 'any';
@@ -39,6 +40,8 @@ export interface PrefabMetadata {
   stackHeightSteps?: number;
   /** Whether another modular piece can be stacked on top of this module */
   acceptsStackOnTop?: boolean;
+  /** If set, this placeable is only available during the given season and is permanently cleared when the season changes. */
+  seasonalTheme?: Exclude<SeasonThemeId, 'none'>;
 }
 
 export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
@@ -260,6 +263,21 @@ export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
     tags: ['landmark', 'building', 'light'],
     unlockTier: 4,
   },
+  {
+    id: 'snowman',
+    label: 'Snowman',
+    icon: 'snowman',
+    hint: 'Festive holiday snowman — melts away for good when the season changes!',
+    category: 'buildings',
+    buildSubCategory: 'structures',
+    surfaceRule: 'dry_land',
+    clearanceRadiusCells: 1,
+    levelPadRadiusCells: 0,
+    rotatable: true,
+    tags: ['building'],
+    unlockTier: 0,
+    seasonalTheme: 'christmas',
+  },
 
   // MODULAR WOODEN BUILDING BLOCKS (Phase 2 — Side-by-Side & Stackable)
   {
@@ -400,4 +418,11 @@ export const PREFAB_CATALOG: ReadonlyArray<PrefabMetadata> = [
 
 export function getPrefabMetadata(id: string): PrefabMetadata | undefined {
   return PREFAB_CATALOG.find((p) => p.id === id);
+}
+
+export function isPrefabAvailableInSeason(
+  prefab: PrefabMetadata,
+  activeSeason: SeasonThemeId
+): boolean {
+  return !prefab.seasonalTheme || prefab.seasonalTheme === activeSeason;
 }

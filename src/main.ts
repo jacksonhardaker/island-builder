@@ -8,7 +8,13 @@ import {
   resolveActiveSeason,
   saveSeasonPreference,
   SeasonPreference,
+  SeasonThemeId,
 } from './core/seasons/SeasonalEventManager';
+import {
+  clearSeasonalPlaceablesAcrossIslands,
+  clearSeasonalPlaceablesFromSerializedWorld,
+  clearSeasonalPlaceablesFromWorld,
+} from './core/seasons/SeasonalPlaceableCleaner';
 import { CommandHistory } from './core/tools/CommandHistory';
 import { DEFAULT_BIOME_ID, IslandBiomeId, WeatherType } from './core/world/BiomeDefinitions';
 import { ChunkedWorld } from './core/world/ChunkedWorld';
@@ -212,6 +218,7 @@ async function bootstrap(): Promise<void> {
     activeSlotId = target.slotId;
     saveStore.setActiveSlotId(activeSlotId);
     world = ChunkedWorld.fromJSON(target.world);
+    const strippedOnEnter = clearSeasonalPlaceablesFromWorld(world, sceneManager.getActiveSeason());
     progression.restoreState(
       progression.getHighestUnlockedTier(),
       progression.isSandboxMode(),
@@ -230,7 +237,38 @@ async function bootstrap(): Promise<void> {
     hud.setViewMode('island', target.name);
     hud.setActiveSlotVisual(activeSlotId, sceneManager.getTimeOfDay(), target.name);
     audio.playSculptNote(26, 'water');
+    if (strippedOnEnter > 0) {
+      await persistActiveIslandNow();
+    }
     evaluateAndScheduleSave(false);
+  };
+
+  const applyActiveSeasonAndCleanup = async (nextSeason: SeasonThemeId) => {
+    sceneManager.setActiveSeason(nextSeason);
+    hud.setActiveSeasonVisual(nextSeason);
+
+    const removedFromLive = clearSeasonalPlaceablesFromWorld(world, nextSeason);
+    if (removedFromLive > 0) {
+      history.clear();
+      gestures.reconcileSelectionAfterWorldChange();
+      if (appViewMode === 'island') {
+        sceneManager.syncWorld(world);
+        await persistActiveIslandNow();
+        evaluateAndScheduleSave(false);
+      }
+    }
+
+    const { modifiedSlotIds } = await clearSeasonalPlaceablesAcrossIslands(
+      islands,
+      nextSeason,
+      (rec) => saveStore.saveSlot(rec)
+    );
+    if (modifiedSlotIds.length > 0) {
+      hud.setIslandsList(islands, activeSlotId);
+      if (appViewMode === 'archipelago') {
+        refreshArchipelagoSceneAndLabels();
+      }
+    }
   };
 
   const gestures = new GestureController({
@@ -332,7 +370,7 @@ async function bootstrap(): Promise<void> {
     onSelectSeasonPreference: (pref: SeasonPreference) => {
       saveSeasonPreference(pref);
       const activeSeason = resolveActiveSeason(pref, new Date(), window.location.search);
-      sceneManager.setActiveSeason(activeSeason);
+      void applyActiveSeasonAndCleanup(activeSeason);
     },
     onEnterArchipelagoView: () => {
       void enterArchipelagoView();
@@ -417,6 +455,11 @@ async function bootstrap(): Promise<void> {
       const fallbackName = IslandSaveStore.pickNextIslandName(islands);
       const imported = IslandSaveStore.parseImportedJson(text, newId, fallbackName);
       if (!imported) return;
+      const { cleaned } = clearSeasonalPlaceablesFromSerializedWorld(
+        imported.world,
+        sceneManager.getActiveSeason()
+      );
+      imported.world = cleaned;
 
       if (imported.highestUnlockedTier > progression.getHighestUnlockedTier()) {
         progression.restoreState(imported.highestUnlockedTier, progression.isSandboxMode(), world);
@@ -435,8 +478,8 @@ async function bootstrap(): Promise<void> {
   hud.setIslandsList(islands, activeSlotId);
   const initialSeasonPref = loadSeasonPreference();
   const initialActiveSeason = resolveActiveSeason(initialSeasonPref, new Date(), window.location.search);
-  sceneManager.setActiveSeason(initialActiveSeason);
   hud.setSeasonPreferenceVisual(initialSeasonPref);
+  await applyActiveSeasonAndCleanup(initialActiveSeason);
 
   // Optional ?weather=clear|breezy|rain|storm|snow query override for testing
   const weatherParam = new URLSearchParams(window.location.search).get('weather') as WeatherType | null;

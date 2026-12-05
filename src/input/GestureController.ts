@@ -590,7 +590,8 @@ export class GestureController {
             pp.wx,
             pp.wz,
             this.placementRotation,
-            this.activeMaterialPackId
+            this.activeMaterialPackId,
+            this.sceneManager.getActiveSeason()
           );
           if (cmd) {
             this.history.push(cmd);

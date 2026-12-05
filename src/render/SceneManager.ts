@@ -1135,7 +1135,7 @@ export class SceneManager {
       return;
     }
 
-    const resolved = resolvePlacementTarget(world, meta, wx, wz);
+    const resolved = resolvePlacementTarget(world, meta, wx, wz, this.activeSeason);
     const baseVariantId =
       meta.isModularTimber && resolved.stackLevel > 0 && this.propCatalog.getGeometry(`${prefabId}_upper`)
         ? `${prefabId}_upper`
@@ -1218,7 +1218,7 @@ export class SceneManager {
   ): THREE.Vector3 | null {
     const meta = getPrefabMetadata(prefabId);
     if (!meta) return null;
-    const resolved = resolvePlacementTarget(world, meta, wx, wz);
+    const resolved = resolvePlacementTarget(world, meta, wx, wz, this.activeSeason);
     if (meta.isModularTimber) {
       return new THREE.Vector3(
         cellToWorldX(resolved.wx) + BLOCK_WORLD_SIZE,
@@ -1531,6 +1531,10 @@ export class SceneManager {
     const seasonal = this.isArchipelagoMode() ? [] : this.seasonalDecorations.getLightEmitters();
     this.lightEmitters = [...this.baseLightEmitters, ...seasonal];
     this.beaconMaterial.color.set(this.activeSeason === 'halloween' ? '#67f5a3' : '#ffe999');
+  }
+
+  public getActiveSeason(): SeasonThemeId {
+    return this.activeSeason;
   }
 
   public setActiveSeason(season: SeasonThemeId): void {
