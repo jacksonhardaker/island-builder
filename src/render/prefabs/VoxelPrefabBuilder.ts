@@ -83,6 +83,49 @@ function buildCompositeBoxGeometry(boxes: VoxelBoxSpec[]): THREE.BufferGeometry 
   return geo;
 }
 
+function buildHalfSphereGeometry(
+  rx: number,
+  ry: number,
+  rz: number,
+  centerY: number,
+  tile: AtlasTile
+): THREE.BufferGeometry {
+  // Hemisphere with pole along +Y, then rotated +90 deg around X so the dome faces +Z (front of torso)
+  const geo = new THREE.SphereGeometry(1, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  geo.rotateX(Math.PI * 0.5);
+  geo.scale(rx, ry, rz);
+  geo.translate(0, centerY, 0);
+
+  const uvTile = getAtlasTileUV(tile);
+  const uvAttr = geo.attributes.uv;
+  const posAttr = geo.attributes.position;
+  const count = posAttr.count;
+  const colors = new Float32Array(count * 3);
+
+  for (let i = 0; i < count; i++) {
+    const u = uvAttr.getX(i);
+    const v = uvAttr.getY(i);
+    uvAttr.setXY(
+      i,
+      uvTile.u0 + u * (uvTile.u1 - uvTile.u0),
+      uvTile.v0 + v * (uvTile.v1 - uvTile.v0)
+    );
+
+    // Subtle vertical shading matching composite tunic meshes
+    const relY = (posAttr.getY(i) - (centerY - ry)) / Math.max(0.0001, ry * 2);
+    const shade = 0.88 + Math.max(0, Math.min(1, relY)) * 0.14;
+    colors[i * 3] = shade;
+    colors[i * 3 + 1] = shade;
+    colors[i * 3 + 2] = shade;
+  }
+
+  uvAttr.needsUpdate = true;
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 export class VoxelPrefabCatalog {
   private geometries = new Map<string, THREE.BufferGeometry>();
 
@@ -793,12 +836,7 @@ export class VoxelPrefabCatalog {
 
     this.geometries.set(
       'villager_belly',
-      buildCompositeBoxGeometry([
-        // Prominent 3-tier rounded maternity bump anchored at front of lower torso (+Z), tinted to match her tunic!
-        { x: 0, y: 0.0, z: 0.014, w: 0.062, h: 0.054, d: 0.034, tileTop: AtlasTile.VillagerCloth, shade: 0.97 },
-        { x: 0, y: 0.002, z: 0.03, w: 0.054, h: 0.048, d: 0.03, tileTop: AtlasTile.VillagerCloth, shade: 1.01 },
-        { x: 0, y: 0.003, z: 0.043, w: 0.038, h: 0.034, d: 0.018, tileTop: AtlasTile.VillagerCloth, shade: 1.04 },
-      ])
+      buildHalfSphereGeometry(0.032, 0.03, 0.044, 0.024, AtlasTile.VillagerCloth)
     );
 
     this.geometries.set(
